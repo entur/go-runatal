@@ -1,0 +1,459 @@
+package runatal
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"unicode/utf8"
+)
+
+// preparedQuery is a validated, normalised query.
+type preparedQuery struct {
+	term         string
+	normalized   string // the term's lookup key form (normalize), used to group misses
+	termTokens   []string
+	termPrefixes []string // first termPrefixRunes runes of each term token
+	phraseTokens []string // tokens of the phrase, or of the term when the phrase is empty
+	sender       int      // perspective index, -1 when absent
+	recipient    int      // perspective index, -1 when absent; falls back to the sender
+	contexts     []int    // sorted distinct context indexes
+}
+
+func (e *Engine) prepareQuery(q Query) (preparedQuery, error) {
+	var p preparedQuery
+	var err error
+	if p.normalized, p.termTokens, err = termLimits().prepare(q.Term); err != nil {
+		return p, fmt.Errorf("%w: term: %w", ErrInvalidInput, err)
+	}
+	p.term = q.Term
+	p.phraseTokens = p.termTokens
+	if q.Phrase != "" {
+		if _, p.phraseTokens, err = phraseLimits().prepare(q.Phrase); err != nil {
+			return p, fmt.Errorf("%w: phrase: %w", ErrInvalidInput, err)
+		}
+	}
+	if p.sender, err = e.perspective(q.Sender); err != nil {
+		return p, fmt.Errorf("%w: sender: %w", ErrInvalidInput, err)
+	}
+	if p.recipient, err = e.perspective(q.Recipient); err != nil {
+		return p, fmt.Errorf("%w: recipient: %w", ErrInvalidInput, err)
+	}
+	if p.recipient < 0 {
+		p.recipient = p.sender
+	}
+	for _, id := range q.Contexts {
+		if err := checkQueryID(id); err != nil {
+			return p, fmt.Errorf("%w: context: %w", ErrInvalidInput, err)
+		}
+		i, ok := e.contexts[id]
+		if !ok {
+			return p, fmt.Errorf("%w: unknown context %q", ErrInvalidInput, id)
+		}
+		if !slices.Contains(p.contexts, i) {
+			if len(p.contexts) == maxQueryContexts {
+				return p, fmt.Errorf("%w: more than %d distinct contexts", ErrInvalidInput, maxQueryContexts)
+			}
+			p.contexts = append(p.contexts, i)
+		}
+	}
+	slices.Sort(p.contexts)
+	for _, t := range p.termTokens {
+		p.termPrefixes = append(p.termPrefixes, firstRunes(t, termPrefixRunes))
+	}
+	return p, nil
+}
+
+func (e *Engine) perspective(id string) (int, error) {
+	if id == "" {
+		return -1, nil
+	}
+	if err := checkQueryID(id); err != nil {
+		return -1, err
+	}
+	i, ok := e.perspectives[id]
+	if !ok {
+		return -1, fmt.Errorf("unknown perspective %q", id)
+	}
+	return i, nil
+}
+
+// sense is the best-scoring entry of one concept, with the cue evidence that contributed to its score.
+type sense struct {
+	concept int
+	entry   int
+	score   int
+	reasons []Reason
+	example int  // index of the example that gave the example cue, -1 when none
+	domain  bool // the same-domain cue applied
+}
+
+// Lookup suggests the meanings of q.Term. It returns ErrInvalidInput for a query that breaks the input rules.
+//
+// Scoring (prototype-v1): the first whole-term lemma form found in the index selects the
+// entries; each entry is scored by status, sender, context, example cue and same-domain cue; the best entry per
+// concept wins (first on ties); concepts sharing a first exact anchor collapse to the best one. Ambiguity and the
+// shortlist come from the integer rule score; weights only order candidates through rankMillis.
+func (e *Engine) Lookup(q Query) (Result, error) {
+	p, err := e.prepareQuery(q)
+	if err != nil {
+		return Result{}, err
+	}
+	res := Result{NormalizedTerm: p.normalized, Candidates: []Candidate{}, Alternatives: []Candidate{}, Snapshot: e.meta}
+	var hits []int
+	for _, form := range e.vocab.lemmatize(p.term) {
+		if h, ok := e.words[form]; ok {
+			res.MatchedForm, hits = form, h
+			break
+		}
+	}
+	if len(hits) == 0 {
+		res.Missing = true
+		return res, nil
+	}
+	ranked, cues := e.rank(&p, hits)
+	ambiguous := len(ranked) > 1 && ranked[0].score-ranked[1].score < ambiguityGap
+	short := 1
+	if ambiguous {
+		for short < len(ranked) && ranked[0].score-ranked[short].score < ambiguityGap {
+			short++
+		}
+	}
+	res.Ambiguous = ambiguous
+	scratch := e.newScratch(cues)
+	for i := range ranked {
+		c := e.candidate(&p, &ranked[i], scratch)
+		c.Confidence = confidence(ranked, i, i < short, ambiguous)
+		if i < short {
+			res.Candidates = append(res.Candidates, c)
+		} else {
+			res.Alternatives = append(res.Alternatives, c)
+		}
+	}
+	byRank := func(a, b Candidate) int {
+		return cmp.Or(cmp.Compare(b.RankMillis, a.RankMillis), cmp.Compare(a.ConceptID, b.ConceptID))
+	}
+	slices.SortStableFunc(res.Candidates, byRank)
+	slices.SortStableFunc(res.Alternatives, byRank)
+	return res, nil
+}
+
+// rank scores the hits, keeps the best entry per concept, collapses concepts by referent and returns the
+// representatives sorted by descending rule score, then concept ID.
+func (e *Engine) rank(p *preparedQuery, hits []int) ([]sense, map[int]*deps) {
+	cues := e.cueSchemes(p)
+	phrase := shapePhrase(p.phraseTokens)
+	var senses []sense
+	pos := map[int]int{}
+	for _, ei := range hits {
+		en := &e.entries[ei]
+		status := en.status
+		if status == statusPreferred && p.sender >= 0 && len(en.by) > 0 && !contains(en.by, p.sender) {
+			status = statusAdmitted // preferred only for the perspectives on the word
+		}
+		score := status.rank()
+		reasons := []Reason{{Code: ReasonStatus, Value: status.String(), Points: score}}
+		if p.sender >= 0 && contains(en.by, p.sender) {
+			score += senderPoints
+			reasons = append(reasons, Reason{Code: ReasonSender, Value: e.perspectiveID(p.sender), Points: senderPoints})
+		}
+		if len(en.ctx) > 0 && len(p.contexts) > 0 {
+			if overlaps(en.ctx, p.contexts) {
+				score += contextPoints
+				reasons = append(reasons, Reason{Code: ReasonContextMatch, Points: contextPoints})
+			} else {
+				score -= contextPoints
+				reasons = append(reasons, Reason{Code: ReasonContextMismatch, Points: -contextPoints})
+			}
+		}
+		cue, example := exampleCue(en.examples, p.termPrefixes, &phrase)
+		if cue > 0 {
+			score += cue
+			reasons = append(reasons, Reason{Code: ReasonExampleCue, Points: cue})
+		}
+		_, domain := cues[e.concepts[en.concept].scheme]
+		if domain {
+			score += sameDomainPoints
+			reasons = append(reasons, Reason{Code: ReasonSameDomain, Points: sameDomainPoints})
+		}
+		i, seen := pos[en.concept]
+		switch {
+		case !seen:
+			pos[en.concept] = len(senses)
+			senses = append(senses, sense{en.concept, ei, score, reasons, example, domain})
+		case score > senses[i].score:
+			senses[i] = sense{en.concept, ei, score, reasons, example, domain}
+		}
+	}
+	byScore := func(a, b sense) int {
+		return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(e.concepts[a.concept].id, e.concepts[b.concept].id))
+	}
+	slices.SortStableFunc(senses, byScore)
+	ranked := senses[:0:0]
+	referents := map[string]struct{}{}
+	for _, s := range senses {
+		ref := e.concepts[s.concept].referent
+		if _, dup := referents[ref]; dup {
+			continue
+		}
+		referents[ref] = struct{}{}
+		ranked = append(ranked, s)
+	}
+	return ranked, cues
+}
+
+// cueSchemes returns the schemes of single-word entries for the phrase's lemmas (excluding the term's own tokens)
+// longer than cueMinRunes runes, each with the evidence for its same-domain cue: the sources of those entries and
+// of their concepts (which place them in the scheme). The work and the sets kept are bounded by the phrase's
+// tokens, their lemma candidates and the per-form fanout; the sets themselves are shared with the engine.
+func (e *Engine) cueSchemes(p *preparedQuery) map[int]*deps {
+	out := map[int]*deps{}
+	seen := map[string]struct{}{}
+	for _, t := range p.phraseTokens {
+		if slices.Contains(p.termTokens, t) {
+			continue
+		}
+		for _, l := range e.vocab.lemmaCandidates(t) {
+			if _, dup := seen[l]; dup || utf8.RuneCountInString(l) <= cueMinRunes {
+				continue
+			}
+			seen[l] = struct{}{}
+			for _, ei := range e.words[l] {
+				en := &e.entries[ei]
+				c := &e.concepts[en.concept]
+				d := out[c.scheme]
+				if d == nil {
+					d = &deps{}
+					out[c.scheme] = d
+				}
+				d.add(c.sources, en.sources, en.standardSources)
+			}
+		}
+	}
+	return out
+}
+
+// phraseShape is the phrase prepared for the example cue.
+type phraseShape struct {
+	hasNumber bool
+	words     map[string]struct{} // non-number tokens longer than overlapMinRunes runes
+}
+
+func shapePhrase(toks []string) phraseShape {
+	s := phraseShape{words: map[string]struct{}{}}
+	for _, t := range toks {
+		if hasDecimalDigit(t) {
+			s.hasNumber = true
+		} else if utf8.RuneCountInString(t) > overlapMinRunes {
+			s.words[t] = struct{}{}
+		}
+	}
+	return s
+}
+
+// exampleCue returns the best example score and the index of the first example with that score (-1 when the
+// score is 0): 2 when both the example and the phrase have a number-shaped token, plus up to 2 for overlapping
+// words that do not start with a term token's prefix.
+func exampleCue(examples []exampleShape, termPrefixes []string, phrase *phraseShape) (best, at int) {
+	at = -1
+	for i := range examples {
+		x := &examples[i]
+		score := 0
+		if x.hasNumber && phrase.hasNumber {
+			score = numberShapePoints
+		}
+		overlap := 0
+	words:
+		for _, w := range x.words {
+			for _, prefix := range termPrefixes {
+				if len(w) >= len(prefix) && w[:len(prefix)] == prefix {
+					continue words
+				}
+			}
+			if _, ok := phrase.words[w]; ok {
+				overlap++
+			}
+		}
+		score += min(maxOverlapPoints, overlap)
+		if score > best {
+			best, at = score, i
+		}
+	}
+	return best, at
+}
+
+// confidence gives the categorical confidence of ranked[i].
+func confidence(ranked []sense, i int, shortlisted, ambiguous bool) Confidence {
+	margin, found := 0, false
+	for j := range ranked {
+		if d := ranked[i].score - ranked[j].score; j != i && (!found || d < margin) {
+			margin, found = d, true
+		}
+	}
+	switch {
+	case !shortlisted:
+		return Confidence{ConfidenceLow, BasisAlternative, margin}
+	case ambiguous:
+		return Confidence{ConfidenceLow, BasisAmbiguous, margin}
+	case len(ranked) == 1:
+		return Confidence{ConfidenceMedium, BasisSoleReferent, margin}
+	}
+	for _, r := range ranked[i].reasons {
+		if r.Code == ReasonExampleCue || r.Code == ReasonContextMatch {
+			return Confidence{ConfidenceHigh, BasisMarginWithCue, margin}
+		}
+	}
+	return Confidence{ConfidenceMedium, BasisMarginNoCue, margin}
+}
+
+// candidate renders one representative sense.
+func (e *Engine) candidate(p *preparedQuery, s *sense, scratch *lookupScratch) Candidate {
+	c := &e.concepts[s.concept]
+	en := &e.entries[s.entry]
+	var d deps
+	preferred, text := e.render(p, c, en, &d)
+	out := Candidate{
+		ConceptID:      c.id,
+		PreferredLabel: preferred,
+		Text:           text,
+		Definition:     c.definition.text,
+		Scope:          c.scope.text,
+		RuleScore:      s.score,
+		Observed:       en.observed,
+		Editorial:      en.editorial,
+		RankMillis:     rankMillis(s.score, en.observed, en.editorial),
+		Reasons:        slices.Clone(s.reasons),
+	}
+	d.add(c.sources, en.sources, en.standardSources, en.weightSources)
+	if c.standard != nil {
+		out.StandardName = c.standard.name
+		d.add(c.standard.association, c.standard.content)
+	}
+	if c.definition.text != "" {
+		d.add(c.definition.sources)
+	}
+	if c.scope.text != "" {
+		d.add(c.scope.sources)
+	}
+	if s.example >= 0 {
+		d.add(en.examples[s.example].sources)
+	}
+	if s.domain {
+		d.add(scratch.cueEvidence(c.scheme))
+	}
+	out.Sources = e.sourcesWith(scratch.union, &d)
+	return out
+}
+
+func (e *Engine) perspectiveID(i int) string { return e.perspectiveIDs[i] }
+
+func overlaps(a, b []int) bool {
+	for _, x := range a {
+		if contains(b, x) {
+			return true
+		}
+	}
+	return false
+}
+
+// deps collects the shared source sets a candidate depends on. The engine stores no unions; sourcesOf builds one
+// per candidate, so retained provenance stays bounded by the payload. A set added twice (interned sets are shared)
+// is kept once.
+type deps struct {
+	sets [][]int
+	seen map[setKey]struct{}
+}
+
+type setKey struct {
+	first *int
+	n     int
+}
+
+func (d *deps) add(sets ...[]int) {
+	for _, s := range sets {
+		if len(s) == 0 {
+			continue
+		}
+		k := setKey{&s[0], len(s)}
+		if _, dup := d.seen[k]; dup {
+			continue
+		}
+		if d.seen == nil {
+			d.seen = map[setKey]struct{}{}
+		}
+		d.seen[k] = struct{}{}
+		d.sets = append(d.sets, s)
+	}
+}
+
+// sourceUnion is query-local scratch for unioning source sets: one mark per catalog source and the list of marked
+// indexes. A lookup reuses it for every candidate, so union scratch is bounded by the catalog's distinct sources,
+// not by the summed lengths of overlapping sets.
+type sourceUnion struct {
+	mark []bool
+	idx  []int
+}
+
+func newSourceUnion(catalog int) *sourceUnion { return &sourceUnion{mark: make([]bool, catalog)} }
+
+// collect marks the indexes of d's sets and returns the distinct ones in first-seen order. The result is valid
+// until reset.
+func (u *sourceUnion) collect(d *deps) []int {
+	for _, s := range d.sets {
+		for _, i := range s {
+			if !u.mark[i] {
+				u.mark[i] = true
+				u.idx = append(u.idx, i)
+			}
+		}
+	}
+	return u.idx
+}
+
+// reset clears the marks set since the last reset, in time proportional to their number.
+func (u *sourceUnion) reset() {
+	for _, i := range u.idx {
+		u.mark[i] = false
+	}
+	u.idx = u.idx[:0]
+}
+
+// sourcesWith returns the distinct catalog sources of d as fresh copies, ordered by ID, using u as scratch.
+func (e *Engine) sourcesWith(u *sourceUnion, d *deps) []Source {
+	idx := u.collect(d)
+	out := make([]Source, len(idx))
+	for j, i := range idx {
+		out[j] = e.sources[i]
+	}
+	u.reset()
+	slices.SortFunc(out, func(a, b Source) int { return cmp.Compare(a.ID, b.ID) })
+	return out
+}
+
+// sourcesOf is sourcesWith with fresh scratch.
+func (e *Engine) sourcesOf(d *deps) []Source { return e.sourcesWith(newSourceUnion(len(e.sources)), d) }
+
+// lookupScratch is the per-lookup state shared by its candidates: the union scratch and the same-domain cue
+// evidence, unioned at most once per scheme.
+type lookupScratch struct {
+	union    *sourceUnion
+	cues     map[int]*deps
+	cueUnion map[int][]int
+}
+
+func (e *Engine) newScratch(cues map[int]*deps) *lookupScratch {
+	return &lookupScratch{union: newSourceUnion(len(e.sources)), cues: cues, cueUnion: map[int][]int{}}
+}
+
+// cueEvidence returns the distinct source indexes supporting the same-domain cue in scheme, computed on first use.
+func (s *lookupScratch) cueEvidence(scheme int) []int {
+	if u, ok := s.cueUnion[scheme]; ok {
+		return u
+	}
+	var u []int
+	if d := s.cues[scheme]; d != nil {
+		u = slices.Clone(s.union.collect(d))
+		s.union.reset()
+	}
+	s.cueUnion[scheme] = u
+	return u
+}

@@ -1,0 +1,45 @@
+= 1. A public engine library with a normative contract
+
+== Status
+
+Accepted, 2026-12-01.
+
+== Context
+
+Runatal's hosts are MCP servers that build with the ordinary Go toolchain: the module proxy, Dependabot, code
+scanning and container builds. A module they can only fetch with a credential would need that credential in every
+pull-request build, image build, code scan and dependency update of every host. The engine, the refresh store and the
+MCP tool package hold no data: snapshots are published separately and read by each host through its own
+authenticated client.
+
+== Decision
+
+* `github.com/entur/go-runatal` is a public module: the engine (root `package runatal`), `refresh` and `mcptool`.
+  Hosts fetch it like any public dependency.
+* `doc/contract.adoc` is normative: the snapshot schema 1.0, the engine and text rules, views and the partner
+  edition, refresh, missing words, word suggestions and the MCP tools. A change to the contract changes that file in
+  the same pull request as the code.
+* Nothing internal to Entur is in the repository, its history, commits or pull requests:
+** Test fixtures are synthetic, generated from Go code (`internalFixture`, `partnerFixture`), with expected values
+   derived by hand from the rules.
+** The tools' wording names no team channel and no internal product. A host supplies the contact that completes the
+   internal fallback texts (`mcptool.Options.Contact`) and, if it wants to, names its own curated terminology in its
+   own wording (`mcpkit.HostPolicy.Wording`). That needs a go-mcpkit release with host wording; v0.4.0, the version
+   `go.mod` requires, does not have it. The package owner's contact is this repository's issue tracker.
+* Snapshot data, the publisher, infrastructure and tests against real snapshots live outside this repository and
+  depend on this module like any host.
+* Releases follow go-mcpkit: release-please on `main`, a check that the module proxy's hash equals the tagged tree,
+  immutable releases and a tag audit.
+
+== Consequences
+
+=== Positive
+
+* Hosts need no credential to build, test, scan or update Runatal.
+* The contract is reviewable next to the code that implements it.
+
+=== Negative
+
+* Contract changes are public before any host deploys them.
+* Tests against real snapshots run outside this repository, normally after a release. A change that may affect
+  ranking on real data should be tried there first, with a `go.work` that points at the branch.

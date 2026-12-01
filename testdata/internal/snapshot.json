@@ -1,0 +1,753 @@
+{
+  "concepts": [
+    {
+      "anchors": [
+        {
+          "kind": "exact",
+          "standardID": "std-quay"
+        }
+      ],
+      "definitions": [
+        {
+          "language": "nb",
+          "sourceIDs": [
+            "transmodel"
+          ],
+          "text": "Et avgrenset sted der passasjerer går på eller av et kjøretøy."
+        }
+      ],
+      "id": "quay",
+      "labels": [
+        {
+          "contexts": [
+            "mode-water"
+          ],
+          "form": "kai",
+          "id": "quay-kai",
+          "kind": "alternative",
+          "language": "nb",
+          "perspectives": [
+            "passenger"
+          ],
+          "status": "preferred"
+        },
+        {
+          "contexts": [
+            "mode-rail"
+          ],
+          "examples": [
+            {
+              "id": "quay-spor-x1",
+              "text": "toget går fra spor 3"
+            }
+          ],
+          "form": "spor",
+          "id": "quay-spor",
+          "kind": "alternative",
+          "language": "nb",
+          "perspectives": [
+            "customer-service",
+            "passenger"
+          ],
+          "sourceIDs": [
+            "example-glossary"
+          ],
+          "status": "preferred"
+        },
+        {
+          "form": "NSR:Quay",
+          "id": "quay-nsr",
+          "kind": "hidden",
+          "perspectives": [
+            "developer"
+          ],
+          "sourceIDs": [
+            "entur-developer"
+          ]
+        }
+      ],
+      "preferredLabels": [
+        {
+          "form": "plattform",
+          "id": "quay-nb",
+          "language": "nb"
+        },
+        {
+          "form": "platform",
+          "id": "quay-en",
+          "language": "en",
+          "sourceIDs": [
+            "entur-developer"
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "kind": "broader",
+          "targetID": "stop-place"
+        }
+      ],
+      "renderingMode": "preferredTerm",
+      "scheme": "pt",
+      "scopeNotes": [
+        {
+          "language": "nb",
+          "text": "Heter spor på jernbanen og kai der båten legger til."
+        }
+      ],
+      "sourceIDs": [
+        "netex",
+        "example-glossary"
+      ]
+    },
+    {
+      "anchors": [
+        {
+          "kind": "exact",
+          "standardID": "std-stopplace"
+        }
+      ],
+      "id": "stop-place",
+      "labels": [
+        {
+          "contexts": [
+            "mode-bus",
+            "mode-tram"
+          ],
+          "form": "holdeplass",
+          "id": "sp-holdeplass",
+          "kind": "alternative",
+          "language": "nb",
+          "perspectives": [
+            "passenger"
+          ],
+          "sourceIDs": [
+            "example-glossary"
+          ]
+        }
+      ],
+      "preferredLabels": [
+        {
+          "form": "stoppested",
+          "id": "sp-nb",
+          "language": "nb"
+        }
+      ],
+      "renderingMode": "preferredTerm",
+      "scheme": "pt",
+      "sourceIDs": [
+        "netex"
+      ]
+    },
+    {
+      "anchors": [
+        {
+          "kind": "exact",
+          "standardID": "std-line"
+        }
+      ],
+      "definitions": [
+        {
+          "language": "nb",
+          "sourceIDs": [
+            "transmodel"
+          ],
+          "text": "En gruppe ruter som markedsføres under samme navn eller nummer."
+        }
+      ],
+      "id": "line",
+      "labels": [
+        {
+          "examples": [
+            {
+              "id": "line-rute-x1",
+              "sourceIDs": [
+                "example-support-notes"
+              ],
+              "text": "rute 31 går hver halvtime"
+            }
+          ],
+          "form": "rute",
+          "id": "line-rute",
+          "kind": "alternative",
+          "language": "nb",
+          "perspectives": [
+            "customer-service",
+            "passenger"
+          ],
+          "sourceIDs": [
+            "example-glossary"
+          ]
+        },
+        {
+          "contexts": [
+            "format-gtfs"
+          ],
+          "form": "route",
+          "id": "line-route",
+          "kind": "alternative",
+          "language": "en",
+          "perspectives": [
+            "developer"
+          ],
+          "sourceIDs": [
+            "entur-developer"
+          ]
+        }
+      ],
+      "preferredLabels": [
+        {
+          "form": "linje",
+          "id": "line-nb",
+          "language": "nb"
+        }
+      ],
+      "renderingMode": "preferredTerm",
+      "scheme": "pt",
+      "sourceIDs": [
+        "transmodel",
+        "example-glossary"
+      ]
+    },
+    {
+      "anchors": [
+        {
+          "kind": "exact",
+          "sourceIDs": [
+            "entur-developer"
+          ],
+          "standardID": "std-sj"
+        }
+      ],
+      "id": "service-journey",
+      "labels": [
+        {
+          "form": "rute",
+          "id": "sj-rute",
+          "kind": "alternative",
+          "language": "nb",
+          "perspectives": [
+            "passenger"
+          ],
+          "sourceIDs": [
+            "example-support-notes"
+          ]
+        },
+        {
+          "form": "tur",
+          "id": "sj-tur",
+          "kind": "alternative",
+          "language": "nb",
+          "perspectives": [
+            "operator",
+            "planner"
+          ]
+        },
+        {
+          "form": "tognummer",
+          "id": "sj-tognummer",
+          "kind": "alternative",
+          "language": "nb",
+          "perspectives": [
+            "operator",
+            "planner"
+          ]
+        }
+      ],
+      "preferredLabels": [
+        {
+          "form": "avgang",
+          "id": "sj-nb",
+          "language": "nb",
+          "sourceIDs": [
+            "example-glossary"
+          ]
+        }
+      ],
+      "renderingMode": "standardTerm",
+      "scheme": "pt",
+      "sourceIDs": [
+        "transmodel"
+      ]
+    },
+    {
+      "anchors": [
+        {
+          "kind": "exact",
+          "sourceIDs": [
+            "entur-developer"
+          ],
+          "standardID": "std-dsj"
+        }
+      ],
+      "definitions": [
+        {
+          "language": "nb",
+          "sourceIDs": [
+            "transmodel"
+          ],
+          "text": "En avgang på én bestemt driftsdag."
+        }
+      ],
+      "id": "dated-service-journey",
+      "labels": [
+        {
+          "form": "tognummer",
+          "id": "dsj-tognummer",
+          "kind": "alternative",
+          "language": "nb",
+          "sourceIDs": [
+            "example-internal-notes"
+          ]
+        },
+        {
+          "form": "DSJ",
+          "id": "dsj-abbr",
+          "kind": "alternative",
+          "perspectives": [
+            "developer",
+            "entur-internal"
+          ]
+        }
+      ],
+      "preferredLabels": [
+        {
+          "form": "datert avgang",
+          "id": "dsj-nb",
+          "language": "nb"
+        }
+      ],
+      "relations": [
+        {
+          "kind": "broader",
+          "sourceIDs": [
+            "transmodel"
+          ],
+          "targetID": "service-journey"
+        }
+      ],
+      "renderingMode": "standardTerm",
+      "scheme": "pt",
+      "scopeNotes": [
+        {
+          "language": "nb",
+          "sourceIDs": [
+            "example-internal-notes"
+          ],
+          "text": "Brukes når en avgang må skilles fra samme avgang andre dager."
+        }
+      ],
+      "sourceIDs": [
+        "netex",
+        "transmodel",
+        "example-internal-notes"
+      ]
+    },
+    {
+      "anchors": [
+        {
+          "kind": "related",
+          "standardID": "std-sj"
+        }
+      ],
+      "definitions": [
+        {
+          "language": "nb",
+          "text": "En avgang som erstatter en innstilt avgang, ofte med et annet transportmiddel."
+        }
+      ],
+      "id": "replacement-journey",
+      "labels": [
+        {
+          "contexts": [
+            "mode-rail"
+          ],
+          "form": "buss for tog",
+          "id": "rj-bft",
+          "kind": "alternative",
+          "language": "nb",
+          "perspectives": [
+            "customer-service",
+            "passenger"
+          ],
+          "sourceIDs": [
+            "example-glossary"
+          ],
+          "status": "preferred"
+        },
+        {
+          "form": "erstatningstur",
+          "id": "rj-tur",
+          "kind": "alternative",
+          "language": "nb",
+          "perspectives": [
+            "operator",
+            "planner"
+          ]
+        }
+      ],
+      "preferredLabels": [
+        {
+          "form": "erstatningsavgang",
+          "id": "rj-nb",
+          "language": "nb"
+        }
+      ],
+      "renderingMode": "preferredTerm",
+      "scheme": "pt",
+      "sourceIDs": [
+        "example-internal-notes"
+      ]
+    },
+    {
+      "definitions": [
+        {
+          "language": "nb",
+          "text": "Et bevis på at en reise er betalt."
+        }
+      ],
+      "id": "ticket",
+      "labels": [
+        {
+          "examples": [
+            {
+              "id": "ticket-billett-x1",
+              "sourceIDs": [
+                "example-support-notes"
+              ],
+              "text": "jeg finner ikke billetten i appen"
+            }
+          ],
+          "form": "billett",
+          "id": "ticket-billett",
+          "kind": "alternative",
+          "language": "nb",
+          "perspectives": [
+            "customer-service",
+            "passenger",
+            "sales"
+          ],
+          "status": "preferred"
+        }
+      ],
+      "preferredLabels": [
+        {
+          "form": "reisebevis",
+          "id": "ticket-nb",
+          "language": "nb"
+        },
+        {
+          "form": "ticket",
+          "id": "ticket-en",
+          "language": "en",
+          "sourceIDs": [
+            "entur-developer"
+          ]
+        }
+      ],
+      "renderingMode": "preferredTerm",
+      "scheme": "sales",
+      "sourceIDs": [
+        "example-glossary"
+      ]
+    },
+    {
+      "anchors": [
+        {
+          "kind": "close",
+          "standardID": "std-tariffzone"
+        }
+      ],
+      "id": "tariff-zone",
+      "labels": [
+        {
+          "form": "takstsone",
+          "id": "zone-takstsone",
+          "kind": "alternative",
+          "language": "nb",
+          "perspectives": [
+            "finance",
+            "sales"
+          ]
+        }
+      ],
+      "preferredLabels": [
+        {
+          "form": "sone",
+          "id": "zone-nb",
+          "language": "nb",
+          "sourceIDs": [
+            "example-glossary"
+          ]
+        }
+      ],
+      "renderingMode": "preferredTerm",
+      "scheme": "sales",
+      "scopeNotes": [
+        {
+          "text": "Bestemmer prisen, ikke bare hvor reisen går."
+        }
+      ],
+      "sourceIDs": [
+        "netex"
+      ]
+    },
+    {
+      "definitions": [
+        {
+          "language": "nb",
+          "text": "Et område der en tur må bestilles før den kjøres."
+        }
+      ],
+      "id": "booking-area",
+      "preferredLabels": [
+        {
+          "form": "bestillingsområde",
+          "id": "ba-nb",
+          "language": "nb"
+        }
+      ],
+      "renderingMode": "preferredTerm",
+      "scheme": "pt",
+      "sourceIDs": [
+        "entur-developer"
+      ]
+    }
+  ],
+  "contexts": [
+    {
+      "id": "mode-rail"
+    },
+    {
+      "id": "mode-bus"
+    },
+    {
+      "description": "Båt og ferje.",
+      "id": "mode-water",
+      "sourceIDs": [
+        "example-glossary"
+      ]
+    },
+    {
+      "id": "mode-tram"
+    },
+    {
+      "id": "mode-air"
+    },
+    {
+      "description": "Data i NeTEx-formatet.",
+      "id": "format-netex",
+      "sourceIDs": [
+        "netex"
+      ]
+    },
+    {
+      "id": "format-siri"
+    },
+    {
+      "id": "format-gtfs"
+    }
+  ],
+  "edition": "internal",
+  "normalizationVersion": "nfc-casefold-v1",
+  "perspectives": [
+    {
+      "addressWith": "preferredTerm",
+      "id": "passenger"
+    },
+    {
+      "addressWith": "preferredTerm",
+      "id": "customer-service"
+    },
+    {
+      "addressWith": "standardTerm",
+      "description": "Utviklere som bruker åpne data og API-er.",
+      "id": "developer",
+      "sourceIDs": [
+        "entur-developer"
+      ],
+      "standardVocabulary": true
+    },
+    {
+      "addressWith": "preferredTerm",
+      "id": "planner"
+    },
+    {
+      "addressWith": "preferredTerm",
+      "id": "sales"
+    },
+    {
+      "addressWith": "preferredTerm",
+      "id": "finance"
+    },
+    {
+      "addressWith": "preferredTerm",
+      "id": "operator"
+    },
+    {
+      "addressWith": "preferredTerm",
+      "description": "Ansatte som skriver til hverandre.",
+      "id": "entur-internal",
+      "sourceIDs": [
+        "example-internal-notes"
+      ]
+    }
+  ],
+  "publishedAt": "2026-11-30T09:00:00Z",
+  "requiredCapabilities": [],
+  "rulesVersion": "prototype-v1",
+  "schemaMajor": 1,
+  "schemaMinor": 0,
+  "schemes": [
+    {
+      "description": "Kollektivtransport: steder, linjer og avganger.",
+      "id": "pt",
+      "sourceIDs": [
+        "transmodel"
+      ]
+    },
+    {
+      "description": "Billetter, priser og soner.",
+      "id": "sales"
+    }
+  ],
+  "sequence": 5,
+  "sources": [
+    {
+      "audience": "open",
+      "classification": "open",
+      "id": "netex",
+      "title": "NeTEx (CEN/TS 16614)",
+      "uri": "https://netex-cen.eu/"
+    },
+    {
+      "audience": "open",
+      "id": "transmodel",
+      "title": "Transmodel (EN 12896)",
+      "uri": "https://transmodel-cen.eu/"
+    },
+    {
+      "audience": "open",
+      "id": "entur-developer",
+      "title": "Entur utviklerdokumentasjon",
+      "uri": "https://developer.entur.org/"
+    },
+    {
+      "audience": "partner",
+      "classification": "open",
+      "id": "example-glossary",
+      "title": "Eksempelordliste for kollektivtrafikk",
+      "uri": "https://example.org/ordliste"
+    },
+    {
+      "audience": "internal",
+      "classification": "internal",
+      "id": "example-internal-notes",
+      "title": "Interne arbeidsnotater (eksempel)"
+    },
+    {
+      "audience": "internal",
+      "id": "example-support-notes",
+      "title": "Ordbruk i kundeservice (eksempel)"
+    },
+    {
+      "audience": "internal",
+      "id": "example-usage",
+      "title": "Observert ordbruk, aggregert (eksempel)"
+    },
+    {
+      "audience": "internal",
+      "classification": "internal",
+      "id": "example-editorial",
+      "title": "Redaksjonell vekting (eksempel)"
+    }
+  ],
+  "standards": [
+    {
+      "definition": "A place where passengers board or alight from vehicles.",
+      "english": "quay",
+      "id": "std-quay",
+      "iri": "https://netex-cen.eu/ontology#Quay",
+      "name": "Quay",
+      "sourceIDs": [
+        "netex"
+      ],
+      "standard": "NeTEx"
+    },
+    {
+      "english": "stop place",
+      "id": "std-stopplace",
+      "iri": "https://netex-cen.eu/ontology#StopPlace",
+      "name": "StopPlace",
+      "sourceIDs": [
+        "netex"
+      ],
+      "standard": "NeTEx"
+    },
+    {
+      "english": "line",
+      "id": "std-line",
+      "iri": "https://netex-cen.eu/ontology#Line",
+      "name": "Line",
+      "sourceIDs": [
+        "netex"
+      ],
+      "standard": "NeTEx"
+    },
+    {
+      "english": "service journey",
+      "id": "std-sj",
+      "iri": "https://netex-cen.eu/ontology#ServiceJourney",
+      "name": "ServiceJourney",
+      "sourceIDs": [
+        "netex",
+        "transmodel"
+      ],
+      "standard": "NeTEx"
+    },
+    {
+      "english": "dated service journey",
+      "id": "std-dsj",
+      "iri": "https://netex-cen.eu/ontology#DatedServiceJourney",
+      "name": "DatedServiceJourney",
+      "sourceIDs": [
+        "netex",
+        "transmodel"
+      ],
+      "standard": "NeTEx"
+    },
+    {
+      "english": "tariff zone",
+      "id": "std-tariffzone",
+      "iri": "https://netex-cen.eu/ontology#TariffZone",
+      "name": "TariffZone",
+      "sourceIDs": [
+        "netex"
+      ],
+      "standard": "NeTEx"
+    }
+  ],
+  "weightPolicyVersion": "tiebreak-v1",
+  "weights": [
+    {
+      "asOf": "2026-11-29T00:00:00Z",
+      "entryID": "sj-rute",
+      "observed": 600,
+      "sourceIDs": [
+        "example-usage"
+      ]
+    },
+    {
+      "asOf": "2026-11-29T00:00:00Z",
+      "editorial": 200,
+      "entryID": "line-rute",
+      "sourceIDs": [
+        "example-editorial"
+      ]
+    },
+    {
+      "asOf": "2026-11-29T00:00:00Z",
+      "entryID": "quay-kai"
+    }
+  ]
+}

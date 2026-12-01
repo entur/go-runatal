@@ -1,0 +1,44 @@
+# Monthly, with a 7-day cooldown for version updates (security updates are
+# not delayed). Minor and patch updates are grouped; major updates arrive as
+# individual PRs. go-mcpkit and the MCP Go SDK always have their own group:
+# both change what the tools put on the wire. The commit prefixes never
+# trigger a release.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "ci(deps)"
+    groups:
+      actions-minor-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        update-types: [minor, patch]
+      actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: gomod
+    directories: ["/", "/tools"] # "/" is the library module; "/tools" holds dev tools only
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      mcp:
+        applies-to: version-updates
+        patterns: ["github.com/entur/go-mcpkit", "github.com/modelcontextprotocol/go-sdk"]
+      go-minor-patch:
+        applies-to: version-updates
+        patterns: ["*"]
+        exclude-patterns: ["github.com/entur/go-mcpkit", "github.com/modelcontextprotocol/go-sdk"]
+        update-types: [minor, patch]
+      go-security:
+        applies-to: security-updates
+        patterns: ["*"]
