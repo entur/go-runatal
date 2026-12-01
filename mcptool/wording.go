@@ -8,7 +8,8 @@ const title = "Suggest what a word means"
 // The descriptions say when to use the tool and that its answer is a weighted guide, never a definitive one. The
 // internal wording sets the tool apart from curated terminology and names perspective and context IDs of an internal
 // edition as examples; a host that wants to name its curated terminology does so in its own wording
-// (mcpkit.HostPolicy.Wording). The partner wording names no ID, team, channel or product of Entur's own: partner
+// (mcpkit.HostPolicy.Wording), which needs a go-mcpkit release with host wording: v0.4.0, the version go.mod
+// requires, does not have it. The partner wording names no ID, team, channel or product of Entur's own: partner
 // snapshots are curated separately, and an ID that is not in them is refused.
 const (
 	internalDescription = "Suggests what a word, abbreviation, or phrase most likely means based on usage in Entur, returning ranked possible " +

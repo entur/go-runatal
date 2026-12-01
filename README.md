@@ -62,7 +62,7 @@ A partner host uses `runatal.PartnerView` and a source for the partner edition. 
 
 ## The tools
 
-`suggest_word_meaning` ("Suggest what a word means") returns the candidates and alternatives of a lookup as data under go-mcpkit's `untrusted_data`. Snapshot text is normalised and bounded, every list is capped and says how much it left out, and the whole envelope stays within 48 KiB. Failures are fixed texts: temporarily unavailable, invalid input (with what is valid), or a fallback. A host can name its own curated terminology in its own wording through `mcpkit.HostPolicy.Wording`.
+`suggest_word_meaning` ("Suggest what a word means") returns the candidates and alternatives of a lookup as data under go-mcpkit's `untrusted_data`. Snapshot text is normalised and bounded, every list is capped and says how much it left out, and the whole envelope stays within 48 KiB. Failures are fixed texts: temporarily unavailable, invalid input (with what is valid), or a fallback. A host can name its own curated terminology in its own wording through `mcpkit.HostPolicy.Wording`, but only with a go-mcpkit release that has host wording: v0.4.0, the version `go.mod` requires, does not.
 
 A lookup that finds nothing returns `Missing: true`. The tool builds the record with `runatal.NewMiss` and hands it to `Options.OnMiss` with the call's context. The record never holds the phrase the word appeared in and no user identity.
 

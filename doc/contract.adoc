@@ -216,10 +216,29 @@ definition), `scope` (its first scope note in `nb` or without a language), `rule
 
 * *Whitespace* is Unicode White_Space plus U+001C..U+001F.
 * The *lookup key form* of a text is: NFC, full Unicode case folding, NFC again, then every run of whitespace replaced
-  by one U+0020 and the result trimmed.
+  by one U+0020 and the result trimmed. Both NFC stages are NFC in the Stream-Safe Text Format (UAX #15, section 13),
+  as described below.
 * *Tokens* are the maximal runs of Unicode letters (L), Unicode numbers (N), `_` and `:` in the lookup key form.
 * Lengths, prefixes and suffixes count runes (Unicode code points), except where a limit is stated in bytes.
 * Stored forms and texts are returned as published. Only `normalizedTerm` and `matchedForm` are in lookup key form.
+
+*Stream-safe NFC.* The profile's NFC is not plain NFC. It also applies the Stream-Safe Text Format of UAX #15,
+section 13: wherever a run of more than 30 consecutive non-starters (characters with a nonzero canonical combining
+class) would otherwise occur, U+034F COMBINING GRAPHEME JOINER is inserted before the 31st non-starter of the run, and
+the count starts again after it. The joiner is itself a starter. A U+034F already in the text is kept and ends a run
+like any starter. The insertion happens in each of the two NFC stages, so the lookup key form, `normalizedTerm` and
+`matchedForm` can contain joiners that the text did not. Every limit stated on normalised text (A.6 and "Query
+validation") counts them, and a text that is within a limit before normalisation can be over it afterwards, which is
+refused as invalid input. Suggestion canonicalisation does not accept such text (see "Canonical form"): there a
+joiner insertion is refused instead of being kept.
+
+Two conformance vectors, with U+0301 COMBINING ACUTE ACCENT as the non-starter:
+
+. *Normalisation.* `x` followed by 31 × U+0301 has the lookup key form `x`, 30 × U+0301, U+034F, 1 × U+0301: 33
+  code points, where plain NFC, case folding and NFC would give 32 and no joiner.
+. *Length limit.* A `Term` of `x`, 31 × U+0301, U+0020 and 95 × `a` has 128 runes and 159 bytes, within the limits of
+  256 bytes and 128 runes, so the checks before normalisation pass. Its lookup key form has 33 + 1 + 95 = 129 runes,
+  one over the limit, so the lookup is refused with `ErrInvalidInput`. With 94 × `a` it is accepted.
 
 === Lemma forms
 
@@ -459,9 +478,10 @@ being echoed. Every refusal wraps `ErrInvalidInput`, and nothing is truncated.
 
 === Canonical form
 
-* *NFC without stream-safe processing.* Text whose NFC normalisation would insert U+034F COMBINING GRAPHEME JOINER under
-  the Stream-Safe Text Format (UAX #15), that is text with a run of more than 30 non-starters, is refused as invalid
-  input. A U+034F already in the input is kept. Canonical text is therefore plain NFC.
+* *NFC without stream-safe processing.* Unlike the lookup key form (see "Stream-safe NFC" under "Normalisation"),
+  canonical text is plain NFC. Text whose NFC normalisation would insert U+034F COMBINING GRAPHEME JOINER under the
+  Stream-Safe Text Format (UAX #15), that is text with a run of more than 30 non-starters, is refused as invalid
+  input. A U+034F already in the input is kept.
 * *Term:* NFC, whitespace runs collapsed to one U+0020 and trimmed, case kept.
 * *Meaning and example:* NFC, CRLF and then CR replaced by LF, surrounding whitespace trimmed; inner whitespace,
   paragraph breaks and case kept. Absent or blank text is the empty string.
@@ -790,7 +810,8 @@ In both views:
 * No client-visible text (title, description, failure text or schema description) names Runatal or any team, channel
   or product. A team and channel come only from `Options.Contact`. A host that wants to name its own
   curated terminology does so in its own wording through go-mcpkit's host wording (`HostPolicy.Wording`), where its
-  go-mcpkit version provides it.
+  go-mcpkit version provides it. That needs a go-mcpkit release with host wording; v0.4.0, the version `go.mod`
+  requires, does not have it.
 * Partner text, schema descriptions included, also names no perspective or context ID of the internal edition and
   does not use the word "internal": partner snapshots are curated separately, and an ID that is not in them is
   refused.
@@ -1014,7 +1035,9 @@ Broad, narrow and related anchors create no entries.
 * The first `exact` anchor gives referent identity: concepts that share it collapse to the best-scoring one.
 * The first `exact` or, failing that, `close` anchor gives the standard display, provided its standard has a `name`.
 * The normalised form is NFC, full Unicode case folding, NFC again, and whitespace runs collapsed to one space and
-  trimmed.
+  trimmed. Both NFC stages are NFC in the Stream-Safe Text Format, which can insert U+034F COMBINING GRAPHEME JOINER
+  after 30 consecutive non-starters (see "Stream-safe NFC" under "Normalisation"). Limits on the normalised form count
+  the joiners.
 * Lookup tries the whole-term lemma forms in order and uses the first form that has entries.
 * Within a concept, the first entry with the best rule score wins.
 

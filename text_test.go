@@ -220,3 +220,49 @@ func TestUpperFirst(t *testing.T) {
 		}
 	}
 }
+
+// TestNormalizeStreamSafe pins the two conformance vectors of doc/contract.adoc, "Text handling": both NFC stages of
+// nfc-casefold-v1 are NFC in the Stream-Safe Text Format (UAX #15, section 13), so the lookup key form can hold
+// U+034F COMBINING GRAPHEME JOINER, and the limits on normalised text count it.
+func TestNormalizeStreamSafe(t *testing.T) {
+	const acute, cgj = "́", "͏"
+
+	// Vector (a). "x" followed by 31 U+0301 (ccc 230, a non-starter). NFC composes nothing: there is no precomposed
+	// "x" with an acute accent. UAX #15 section 13 allows at most 30 non-starters in a row, so the Stream-Safe Text
+	// Format inserts U+034F (ccc 0, a starter) before the 31st: "x", 30 × U+0301, U+034F, 1 × U+0301. That is
+	// 1 + 30 + 1 + 1 = 33 code points. Case folding leaves all of them unchanged, and the second NFC finds a run of
+	// 30, then a joiner, then a run of 1, so it inserts nothing more.
+	in := "x" + strings.Repeat(acute, 31)
+	want := "x" + strings.Repeat(acute, 30) + cgj + acute
+	if got := normalize(in); got != want {
+		t.Errorf("normalize(x + 31 × U+0301) = %+q, want %+q", got, want)
+	}
+	if n := len([]rune(want)); n != 33 {
+		t.Fatalf("the expected string has %d code points, derived 33", n)
+	}
+
+	// Vector (b). The same text, a space and 95 × "a". Before normalisation: 1 + 31 + 1 + 95 = 128 runes, the term
+	// limit (maxTermRunes), and 1 + 31×2 + 1 + 95 = 159 bytes, within maxTermBytes (256), so checkRawText accepts it.
+	// After normalisation: 33 + 1 + 95 = 129 runes, one over the limit, so prepare refuses it with errTooLong, which
+	// Lookup wraps in ErrInvalidInput. Without the joiner it would have been 128 runes and accepted; dropping one
+	// "a" gives 128 again, which is accepted.
+	term := in + " " + strings.Repeat("a", 95)
+	if n := len([]rune(term)); n != maxTermRunes {
+		t.Fatalf("the vector has %d runes, derived %d", n, maxTermRunes)
+	}
+	if n := len(term); n != 159 {
+		t.Fatalf("the vector has %d bytes, derived 159", n)
+	}
+	if n := len([]rune(normalize(term))); n != maxTermRunes+1 {
+		t.Errorf("the normalised vector has %d runes, derived %d", n, maxTermRunes+1)
+	}
+	e := mustLoad(t, testPayload())
+	_, err := e.Lookup(Query{Term: term})
+	wantErr(t, err, ErrInvalidInput)
+	if err != nil && !errors.Is(err, errTooLong) {
+		t.Errorf("Lookup error = %v, want too long", err)
+	}
+	if _, err := e.Lookup(Query{Term: term[:len(term)-1]}); err != nil {
+		t.Errorf("Lookup with one rune less: %v, want no error", err)
+	}
+}

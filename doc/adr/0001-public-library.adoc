@@ -24,7 +24,8 @@ authenticated client.
    derived by hand from the rules.
 ** The tools' wording names no team channel and no internal product. A host supplies the contact that completes the
    internal fallback texts (`mcptool.Options.Contact`) and, if it wants to, names its own curated terminology in its
-   own wording (`mcpkit.HostPolicy.Wording`). The package owner's contact is this repository's issue tracker.
+   own wording (`mcpkit.HostPolicy.Wording`). That needs a go-mcpkit release with host wording; v0.4.0, the version
+   `go.mod` requires, does not have it. The package owner's contact is this repository's issue tracker.
 * Snapshot data, the publisher, infrastructure and tests against real snapshots live outside this repository and
   depend on this module like any host.
 * Releases follow go-mcpkit: release-please on `main`, a check that the module proxy's hash equals the tagged tree,

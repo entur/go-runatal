@@ -14,8 +14,8 @@ import (
 )
 
 // hostMarkers are what no text of this package may contain: a team slug (the package owner's among them), a chat
-// channel, or the module's own name. A host names its team, channel and products in its own text
-// (Options.Contact, mcpkit.HostPolicy.Wording).
+// channel, or the module's own name. A host names its team, channel and products in its own text (Options.Contact,
+// and mcpkit.HostPolicy.Wording with a go-mcpkit release that has host wording; v0.4.0 does not).
 func hostMarkers() []string { return []string{"team-", ownerTeam, "#", "runatal"} }
 
 // internalFixtureIDs returns the perspective and context IDs of the internal fixture
@@ -71,7 +71,8 @@ func checkPartnerText(t *testing.T, texts map[string]string, ids []string) {
 }
 
 // TestWording checks the texts a client can see. Both short descriptions fit Microsoft 365. No text names a team,
-// channel or product of Entur's own: the host supplies those (Options.Contact, mcpkit.HostPolicy.Wording). Partner
+// channel or product of Entur's own: the host supplies those (Options.Contact, and mcpkit.HostPolicy.Wording with a
+// go-mcpkit release that has host wording; v0.4.0, the version go.mod requires, does not). Partner
 // text also names no perspective or context ID of an internal edition, because partner snapshots are curated
 // separately; the internal fixture's IDs stand for them.
 func TestWording(t *testing.T) {

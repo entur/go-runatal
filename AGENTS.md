@@ -5,8 +5,9 @@ Follow [entur/ai](https://github.com/entur/ai) ([CONVENTIONS.md](https://github.
 - Module `github.com/entur/go-runatal`, root `package runatal`. v0.x: the API may change before 1.0.
 - Go `1.27.4` (the `go` directive). CI tests that floor and the current stable release.
 - Public repository: nothing internal to Entur in files, commits or PRs. Test data is synthetic and public-safe: no
-  real snapshot, no internal source, URL, API, team channel or product name. A host supplies its own contact and
-  wording (`mcptool.Options.Contact`, `mcpkit.HostPolicy.Wording`).
+  real snapshot, no internal source, URL, API, team channel or product name. A host supplies its own contact
+  (`mcptool.Options.Contact`) and wording (`mcpkit.HostPolicy.Wording`, which needs a go-mcpkit release with host
+  wording; v0.4.0, the version `go.mod` requires, does not have it).
 - The contract is `doc/contract.adoc` (AsciiDoc): the snapshot schema 1.0, engine rules, refresh, missing words,
   word suggestions and the MCP tools. Change it in the same pull request as the code that changes the contract.
   Decisions live in ADRs under `doc/adr/` (AsciiDoc).
