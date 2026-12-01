@@ -221,11 +221,11 @@ func TestUpperFirst(t *testing.T) {
 	}
 }
 
-// TestNormalizeStreamSafe pins the two conformance vectors of doc/contract.adoc, "Text handling": both NFC stages of
+// TestNormalizeStreamSafe pins the four conformance vectors of doc/contract.adoc, "Text handling": both NFC stages of
 // nfc-casefold-v1 are NFC in the Stream-Safe Text Format (UAX #15, section 13), so the lookup key form can hold
 // U+034F COMBINING GRAPHEME JOINER, and the limits on normalised text count it.
 func TestNormalizeStreamSafe(t *testing.T) {
-	const acute, cgj = "́", "͏"
+	const acute, cgj = "\u0301", "\u034f"
 
 	// Vector (a). "x" followed by 31 U+0301 (ccc 230, a non-starter). NFC composes nothing: there is no precomposed
 	// "x" with an acute accent. UAX #15 section 13 allows at most 30 non-starters in a row, so the Stream-Safe Text
@@ -239,6 +239,34 @@ func TestNormalizeStreamSafe(t *testing.T) {
 	}
 	if n := len([]rune(want)); n != 33 {
 		t.Fatalf("the expected string has %d code points, derived 33", n)
+	}
+
+	// Vector (c). U+FF9E HALFWIDTH KATAKANA VOICED SOUND MARK has combining class 0, but its NFKD decomposition is
+	// U+3099 (ccc 8), and x/text counts through that decomposition: each U+FF9E adds one leading non-starter. After
+	// 30 of them the 31st would make 31, so the joiner goes before it: 30 × U+FF9E, U+034F, 1 × U+FF9E, 32 code
+	// points. NFC does not decompose compatibility characters, so the U+FF9E themselves are kept, and case folding
+	// leaves them alone. The second NFC stage sees a joiner (a starter) and so inserts nothing more.
+	const halfwidthVoiced = "\uff9e"
+	wantC := strings.Repeat(halfwidthVoiced, 30) + cgj + halfwidthVoiced
+	if got := normalize(strings.Repeat(halfwidthVoiced, 31)); got != wantC {
+		t.Errorf("normalize(31 × U+FF9E) = %+q, want %+q", got, wantC)
+	}
+	if n := len([]rune(wantC)); n != 32 {
+		t.Fatalf("vector (c) has %d code points, derived 32", n)
+	}
+
+	// Vector (d). U+AC00 HANGUL SYLLABLE GA is a starter, but it can combine with a following mark, and x/text
+	// counts a precomposed Hangul syllable without a final consonant as one trailing non-starter. After the
+	// syllable the count is 1, so 29 accents bring it to 30 and the 30th accent makes 31: the joiner goes before it.
+	// Result: U+AC00, 29 × U+0301, U+034F, 1 × U+0301, 32 code points. UAX #15 alone counts 30 accents and inserts
+	// no joiner. NFC composes nothing here and case folding changes nothing.
+	const hangulGa = "\uac00"
+	wantD := hangulGa + strings.Repeat(acute, 29) + cgj + acute
+	if got := normalize(hangulGa + strings.Repeat(acute, 30)); got != wantD {
+		t.Errorf("normalize(U+AC00 + 30 × U+0301) = %+q, want %+q", got, wantD)
+	}
+	if n := len([]rune(wantD)); n != 32 {
+		t.Fatalf("vector (d) has %d code points, derived 32", n)
 	}
 
 	// Vector (b). The same text, a space and 95 × "a". Before normalisation: 1 + 31 + 1 + 95 = 128 runes, the term

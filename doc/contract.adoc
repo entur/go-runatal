@@ -216,29 +216,56 @@ definition), `scope` (its first scope note in `nb` or without a language), `rule
 
 * *Whitespace* is Unicode White_Space plus U+001C..U+001F.
 * The *lookup key form* of a text is: NFC, full Unicode case folding, NFC again, then every run of whitespace replaced
-  by one U+0020 and the result trimmed. Both NFC stages are NFC in the Stream-Safe Text Format (UAX #15, section 13),
-  as described below.
+  by one U+0020 and the result trimmed. Both NFC stages are `golang.org/x/text/unicode/norm.NFC` at the x/text version
+  `go.mod` requires, which is NFC in the Stream-Safe Text Format (UAX #15, section 13); see "Stream-safe NFC" below.
 * *Tokens* are the maximal runs of Unicode letters (L), Unicode numbers (N), `_` and `:` in the lookup key form.
 * Lengths, prefixes and suffixes count runes (Unicode code points), except where a limit is stated in bytes.
 * Stored forms and texts are returned as published. Only `normalizedTerm` and `matchedForm` are in lookup key form.
 
-*Stream-safe NFC.* The profile's NFC is not plain NFC. It also applies the Stream-Safe Text Format of UAX #15,
-section 13: wherever a run of more than 30 consecutive non-starters (characters with a nonzero canonical combining
-class) would otherwise occur, U+034F COMBINING GRAPHEME JOINER is inserted before the 31st non-starter of the run, and
-the count starts again after it. The joiner is itself a starter. A U+034F already in the text is kept and ends a run
-like any starter. The insertion happens in each of the two NFC stages, so the lookup key form, `normalizedTerm` and
-`matchedForm` can contain joiners that the text did not. Every limit stated on normalised text (A.6 and "Query
-validation") counts them, and a text that is within a limit before normalisation can be over it afterwards, which is
-refused as invalid input. Suggestion canonicalisation does not accept such text (see "Canonical form"): there a
-joiner insertion is refused instead of being kept.
+*Stream-safe NFC (normative).* Both NFC stages are `golang.org/x/text/unicode/norm.NFC`, at the x/text version
+that this module's `go.mod` requires, with that version's Unicode data. That function is NFC in the Stream-Safe Text
+Format, so its output can contain U+034F COMBINING GRAPHEME JOINER that the text did not. An independent
+implementation must produce the same output as that function, and the conformance vectors below are part of this
+contract. A change to x/text that changes this output is a change of the contract, which the conformance test
+(`TestNormalizeStreamSafe`) catches. Every limit stated on normalised text (A.6 and "Query validation") counts the
+joiners, and a text that is within a limit before normalisation can be over it afterwards, which is refused as invalid
+input. Suggestion canonicalisation does not accept such text (see "Canonical form"): there a joiner insertion is
+refused instead of being kept.
 
-Two conformance vectors, with U+0301 COMBINING ACUTE ACCENT as the non-starter:
+*How x/text counts (informative).* The following is what was checked against x/text v0.44.0 (`unicode/norm`). It
+explains the vectors and does not replace the normative statement above, and a different x/text version is governed by
+that statement.
+
+* *Counting.* Stream-safe processing follows UAX #15, section 13: a character counts through its NFKD decomposition
+  (the generator uses the compatibility expansion, `maketables.go:485-506`), with the non-starters at the start of
+  the decomposition (leading) and at its end (trailing) counted. A character whose decomposition begins with a
+  non-starter therefore counts as a non-starter even when its own combining class is 0, for example U+FF9E HALFWIDTH
+  KATAKANA VOICED SOUND MARK, which decomposes to U+3099.
+* *Backward-combining starters.* x/text also counts a starter that can combine with a character on its left as a
+  non-starter (`maketables.go:493-499`; `composition.go:53-60`), because its following non-starters can be appended
+  to the previous character. A precomposed Hangul syllable without a final consonant counts as one trailing
+  non-starter, and one with a final consonant as two (`maketables.go:511-515`).
+* *Rule.* At each character, the count is increased by the character's leading non-starters. When it would exceed
+  30, the joiner is inserted before that character and the count restarts at 0. A character with no leading
+  non-starters instead sets the count to its trailing non-starters (`composition.go:44-65`, `maxNonStarters` is 30
+  at `composition.go:10`).
+* *Order.* The joiner is placed in the decomposed segment before that segment is composed and flushed
+  (`normalize.go:503-557`, `composition.go:139-146` and `composition.go:272-275`). It is a starter (combining class
+  0) and is emitted as the character U+034F, so the second NFC stage counts it as a starter. A U+034F already in the
+  text is such a starter and ends a run.
+
+Four conformance vectors. U+0301 COMBINING ACUTE ACCENT is a non-starter of combining class 230:
 
 . *Normalisation.* `x` followed by 31 × U+0301 has the lookup key form `x`, 30 × U+0301, U+034F, 1 × U+0301: 33
-  code points, where plain NFC, case folding and NFC would give 32 and no joiner.
+  code points, where NFC without stream-safe processing, case folding and NFC would give 32 and no joiner.
 . *Length limit.* A `Term` of `x`, 31 × U+0301, U+0020 and 95 × `a` has 128 runes and 159 bytes, within the limits of
   256 bytes and 128 runes, so the checks before normalisation pass. Its lookup key form has 33 + 1 + 95 = 129 runes,
   one over the limit, so the lookup is refused with `ErrInvalidInput`. With 94 × `a` it is accepted.
+. *Compatibility decomposition.* 31 × U+FF9E has the lookup key form 30 × U+FF9E, U+034F, 1 × U+FF9E: 32 code
+  points. Every input character is a starter, but each decomposes to the non-starter U+3099, so the 31st overflows.
+. *Backward-combining starter.* U+AC00 HANGUL SYLLABLE GA followed by 30 × U+0301 has the lookup key form U+AC00,
+  29 × U+0301, U+034F, 1 × U+0301: 32 code points. The syllable counts as one non-starter, so the 30th accent
+  overflows. UAX #15 alone would insert no joiner here.
 
 === Lemma forms
 
@@ -479,9 +506,9 @@ being echoed. Every refusal wraps `ErrInvalidInput`, and nothing is truncated.
 === Canonical form
 
 * *NFC without stream-safe processing.* Unlike the lookup key form (see "Stream-safe NFC" under "Normalisation"),
-  canonical text is plain NFC. Text whose NFC normalisation would insert U+034F COMBINING GRAPHEME JOINER under the
-  Stream-Safe Text Format (UAX #15), that is text with a run of more than 30 non-starters, is refused as invalid
-  input. A U+034F already in the input is kept.
+  canonical text is plain NFC. Text for which `golang.org/x/text/unicode/norm.NFC` inserts more U+034F COMBINING
+  GRAPHEME JOINER characters than the text already holds, counted as under "Stream-safe NFC" (so not only a run of
+  more than 30 combining marks), is refused as invalid input. A U+034F already in the input is kept.
 * *Term:* NFC, whitespace runs collapsed to one U+0020 and trimmed, case kept.
 * *Meaning and example:* NFC, CRLF and then CR replaced by LF, surrounding whitespace trimmed; inner whitespace,
   paragraph breaks and case kept. Absent or blank text is the empty string.
@@ -1035,9 +1062,9 @@ Broad, narrow and related anchors create no entries.
 * The first `exact` anchor gives referent identity: concepts that share it collapse to the best-scoring one.
 * The first `exact` or, failing that, `close` anchor gives the standard display, provided its standard has a `name`.
 * The normalised form is NFC, full Unicode case folding, NFC again, and whitespace runs collapsed to one space and
-  trimmed. Both NFC stages are NFC in the Stream-Safe Text Format, which can insert U+034F COMBINING GRAPHEME JOINER
-  after 30 consecutive non-starters (see "Stream-safe NFC" under "Normalisation"). Limits on the normalised form count
-  the joiners.
+  trimmed. Both NFC stages are `golang.org/x/text/unicode/norm.NFC` at the x/text version `go.mod` requires, with that
+  version's Unicode data; its output can contain U+034F COMBINING GRAPHEME JOINER, and the conformance vectors under
+  "Stream-safe NFC" in "Normalisation" are part of the contract. Limits on the normalised form count the joiners.
 * Lookup tries the whole-term lemma forms in order and uses the first form that has entries.
 * Within a concept, the first entry with the best rule score wins.
 
