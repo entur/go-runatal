@@ -1,0 +1,11 @@
+.DS_Store
+
+# Agent-local files
+CLAUDE.local.md
+.claude/settings.local.json
+
+# Go
+*.test
+*.out
+go.work
+go.work.sum
