@@ -1,0 +1,1086 @@
+= Runatal contract (schema 1.0)
+:toc:
+:toclevels: 2
+:appendix-caption!:
+
+Runatal is a weighted terminology guide. It suggests what a word, abbreviation or phrase most likely means and
+renders the answer for the person asking: «Linje (rute)» for customer service, «Line (route)» for a developer. It
+never gives a definitive answer. Meanings are weighted; there is no single truth.
+
+The module `github.com/entur/go-runatal` holds three packages:
+
+[cols="1,4"]
+|===
+| `runatal` (module root) | Manifest decoding (`DecodeManifest`), payload validation and loading (`Load`), the
+immutable lookup engine (`Engine.Lookup`, `Engine.Metadata`), suggestion preparation (`Engine.PrepareSuggestion`), the
+miss record (`NewMiss`) and the snapshot keys (`ManifestKey`, `SnapshotKey`).
+| `refresh` | A store that keeps an engine current from a published snapshot source.
+| `mcptool` | The MCP tools, as a go-mcpkit tool package that a host adds to its endpoints.
+|===
+
+Data arrives as published *snapshots*. Two *editions* are published separately: `internal` and `partner`. An engine,
+a store or a tool package serves exactly one *view*: `InternalView` reads the internal edition, `PartnerView` reads the
+partner edition. In this document an *internal host* is a server that serves the internal view to employees, a
+*partner host* one that serves the partner view to partners, and a *publisher* writes snapshots.
+
+This document is normative. It defines the schema 1.0 wire format, the `prototype-v1` rules profile, the
+`nfc-casefold-v1` normalisation profile and the `tiebreak-v1` weight policy, and what the three packages do. "A
+publisher must" and "a host must" state what a publisher or host has to do to interoperate; everything else states
+what the library does. Code comments cite sections by title (`doc/contract.adoc, "Refresh"`) or appendix number
+(`doc/contract.adoc, Appendix A.2`). A change to the contract changes this document in the same change as the code.
+
+The root and `refresh` packages depend only on the standard library and `golang.org/x/text`. `mcptool` adds go-mcpkit
+(v0.4.0 or later) and the modules it pulls in, and never imports `refresh`. No package starts goroutines of its own,
+reads the environment, logs or keeps mutable package state.
+
+== Snapshot contract
+
+* *Manifest and payload.* Each edition and schema major has a small mutable *manifest* that names an immutable
+  *payload*: one uncompressed UTF-8 JSON document. Appendix A defines both.
+* *Header.* The manifest carries `schemaMajor`, `schemaMinor`, `requiredCapabilities`, `edition`, `sequence`, `object`,
+  `bytes`, `sha256` and `publishedAt`. The payload repeats `schemaMajor`, `schemaMinor`, `requiredCapabilities`,
+  `edition`, `sequence` and `publishedAt`, which must equal the manifest's, and names the three profiles. `object`,
+  `bytes` and `sha256` are manifest-only.
+* *Integrity.* `Load` reads at most `bytes` + 1 bytes of the payload. Before decoding it checks the exact received
+  length against `bytes` and the SHA-256 of those exact bytes against `sha256`; a mismatch rejects the snapshot.
+* *Authenticity.* The digest proves integrity, not origin. A host must read the manifest and payload from a source
+  that only that edition's publisher can write.
+* *Whole-snapshot rejection.* Any violation (malformed JSON, invalid UTF-8, duplicate members or IDs, trailing data,
+  dangling references, header mismatch, a limit in A.6, a partner rule in A.7) rejects the whole prospective snapshot.
+  Nothing is repaired, truncated or partly installed. A valid payload with only the header is an empty snapshot and
+  is accepted, so a publication can remove content.
+* *Sequence.* A publisher must give every publication within an edition and schema major a higher `sequence` than the
+  one before. A rollback is a republication of older content under a new, higher sequence. A refresh store refuses a
+  lower sequence, and an equal sequence with a different manifest ("Refresh").
+* *Keys.* The module owns the object key layout (A.2).
+* *Evolution.*
+** A `schemaMajor` other than `1`, any entry in `requiredCapabilities` (schema 1.0 defines none) or any profile value
+   other than those in A.3 is unsupported.
+** A minor version adds only optional members that change no permission or scoring semantics. Readers ignore unknown
+   members (A.1). A change that old readers must enforce needs a new major or a required capability.
+** The schema major is part of every key, so streams of two majors can be published side by side while consumers
+   migrate.
+
+`DecodeManifest` and `Load` return errors that wrap one of these sentinels; match them with `errors.Is`:
+
+[cols="2,5"]
+|===
+| `ErrInvalidSnapshot` | The manifest or payload violates the contract: size or digest mismatch, malformed or duplicate
+JSON, limits, dangling references, header mismatch and so on.
+| `ErrUnsupportedVersion` | Unknown schema major, required capability or profile.
+| `ErrEditionMismatch` | The manifest's edition is not the view's.
+| `ErrInvalidView` | The zero or an unknown `View`.
+| `ErrPartnerProvenance` | A partner rule (A.7) is broken. Always together with `ErrInvalidSnapshot`.
+|===
+
+A payload that cannot be read (an error from the reader) gives an error without a sentinel. Error text follows A.1.
+
+== Engine and scoring
+
+=== Engine
+
+`Load(r, manifest, LoadOptions{View: v})` builds an *engine* for one view. The engine is immutable after `Load` and
+safe for concurrent use; every result is a fresh copy. `Metadata()` returns the snapshot's identity: `edition`,
+`schemaMajor`, `schemaMinor`, `sequence`, `publishedAt`, `object`, `bytes`, `sha256`, `rulesVersion`,
+`normalizationVersion`, `weightPolicyVersion` and the counts `concepts`, `lookupEntries` and `sources`.
+
+`Lookup(Query{Term, Phrase, Sender, Recipient, Contexts})` validates the query ("Text handling") and answers it from
+the engine's snapshot. A missing recipient falls back to the sender. A missing sender gives neutral scoring.
+
+=== Matching
+
+The term is expanded into whole-term lemma forms in order ("Text handling"). The first form that has lookup entries
+(A.5) is the `matchedForm`, and its entries are the hits. When no form has entries, the result has `missing: true`,
+empty `candidates` and `alternatives` and `ambiguous: false`.
+
+=== Rule score (`prototype-v1`)
+
+Each hit gets an integer rule score, the sum of these contributions, each recorded as a reason:
+
+[cols="1,1,4"]
+|===
+| Reason `code` | Points | Rule
+
+| `status` | 3 or 2 | 3 for status `pref` (a preferred label) and `preferred`; 2 for `admitted`, `standard`,
+`deprecated` and `hidden`. A label with status `preferred` and a nonempty `perspectives` list scores as `admitted`
+when the query has a sender that is not in that list. `value` is the status scored.
+| `sender` | +2 | The query's sender is in the entry's perspectives. `value` is the sender's ID.
+| `context-match` | +2 | The entry and the query both have contexts, and they share one.
+| `context-mismatch` | −2 | The entry and the query both have contexts, and they share none.
+| `example-cue` | +1..+4 | The best example cue of the entry's examples, when above 0 (below).
+| `same-domain` | +1 | The concept's scheme has a same-domain cue (below).
+|===
+
+Reasons appear in the order of the table.
+
+*Phrase tokens* are the tokens of the normalised phrase, or of the term when the phrase is empty. A token is
+*number-shaped* when it contains a Unicode decimal digit (category Nd).
+
+*Example cue.* For each example of the entry: 2 points when both the example and the phrase have a number-shaped
+token, plus one point per overlapping word, at most 2. The example's words are its distinct tokens that are not
+number-shaped, are longer than 2 runes and are not stopwords. A word overlaps when it is also a phrase token that is
+not number-shaped and is longer than 2 runes, and it does not start with the first 4 runes of any term token (the
+whole token when it is shorter). The entry's cue is the best example score; the first example with that score is
+the one that counts for sources (A.4).
+
+*Same-domain cue.* For every phrase token that is not also a term token, take its lemma candidates ("Text handling")
+that are longer than 3 runes. The schemes of the concepts of every entry whose normalised form equals such a
+candidate have the cue.
+
+=== Selection, ambiguity and confidence
+
+. *Best entry per concept.* Each concept keeps its hit with the highest rule score, the first in entry order (A.5)
+  on a tie.
+. *Referent collapse.* Concepts are ordered by rule score, descending, then concept ID, ascending in byte order. A
+  concept's referent is the standard of its first `exact` anchor, or the concept itself when it has none. Of the
+  concepts that share a referent, only the first is kept.
+. *Ambiguity.* With more than one referent, `ambiguous` is true when the top two rule scores differ by less than 2.
+. *Shortlist.* `candidates` hold the top referent alone when the result is not ambiguous, otherwise every referent
+  whose rule score is less than 2 below the top. `alternatives` hold all other referents.
+. *Confidence.* Each candidate has a categorical `confidence` with a `level`, a `basis` and a `ruleMargin`: its rule
+  score minus the highest rule score of the other referents, 0 when there are none.
++
+[cols="2,1,4"]
+|===
+| `basis` | `level` | When
+
+| `alternative` | `low` | The meaning is in `alternatives`.
+| `ambiguous` | `low` | A candidate of an ambiguous result.
+| `sole-referent` | `medium` | The only referent.
+| `margin-with-cue` | `high` | A clear leader whose reasons include `example-cue` or `context-match`.
+| `margin-without-cue` | `medium` | A clear leader without such a reason.
+|===
++
+Confidence is a heuristic, not a probability.
+. *Weights* (`tiebreak-v1`). Each meaning carries the `observed` and `editorial` weights of its best entry (A.3,
+  `weights[]`; missing means 0), and
++
+----
+rankMillis = 1000 × ruleScore + ⌊240 × observed / 1000⌋ + ⌊250 × editorial / 1000⌋
+----
++
+`candidates` and `alternatives` are each ordered by `rankMillis`, descending, then concept ID. Weights add at most
+490, so they only order meanings of equal rule score. They never change ambiguity, the shortlist, confidence or the
+order of different rule scores.
+
+=== Rendering
+
+Each meaning is rendered for the recipient. The *rendering contexts* are the union of the query's contexts and the
+best entry's contexts.
+
+. *Preferred form* (`preferredLabel`). Among the concept's labels whose curated `status` is `preferred`, whose
+  `language` is absent or `nb` (a hidden label qualifies in any language), whose `perspectives` are empty or include
+  the recipient, and whose `contexts` are empty or share one with the rendering contexts: a label with contexts
+  before one without, then the lowest `form` in byte order. Without such a label, the standard name when the concept
+  has `renderingMode: standardTerm` and a standard display; otherwise the rendering fallback (the `nb` preferred
+  label, else the first preferred label).
+. *Head and gloss.* The *given* form is the best entry's stored form. Two texts are the *same word* when they share a
+  whole-term lemma form.
+** When the recipient's perspective has `addressWith: standardTerm` and the concept has a standard display, the head
+   is the standard name. The gloss is the given form when it is the same word as neither the head nor the preferred
+   form; otherwise the preferred form when it is not the same word as the head; otherwise there is none.
+** Otherwise the head is the preferred form, and the gloss is the given form when the entry is hidden or the given
+   form is not the same word as the head.
+. *Translation.* When the head is exactly the standard name and the concept's `nb` preferred label has another
+  normalised form, that label is the translation. It replaces the gloss when there is none or the gloss is the same
+  word as the translation.
+. *Text.* The head's first rune is upper-cased with full Unicode case mapping. `text` is `Head (gloss)` when there is
+  a gloss whose normalised form differs from the head's, otherwise `Head`.
+
+A concept's *standard display* (`standardName`) is the `name` of the standard of its first `exact` anchor, or of its
+first `close` anchor when it has no exact one, when that standard has a `name`.
+
+=== Result
+
+[cols="2,5"]
+|===
+| Field (JSON) | Meaning
+
+| `normalizedTerm` | The term in lookup key form ("Text handling").
+| `missing` | No form of the term has entries ("Missing words").
+| `matchedForm` | The normalised form that matched; empty when missing.
+| `ambiguous` | As above.
+| `candidates` | The shortlist, best first.
+| `alternatives` | Every other matched referent, best first.
+| `snapshot` | The `Metadata` of the engine that answered.
+|===
+
+A meaning (`Candidate`) has `conceptID`, `preferredLabel`, `text`, `standardName`, `definition` (the concept's `nb`
+definition), `scope` (its first scope note in `nb` or without a language), `ruleScore`, `observed`, `editorial`,
+`rankMillis`, `reasons` (`code`, `value`, `points`), `confidence` (`level`, `basis`, `ruleMargin`) and `sources`
+(A.4). There is no "official", "decided" or "correct" field.
+
+== Text handling
+
+=== Normalisation (`nfc-casefold-v1`)
+
+* *Whitespace* is Unicode White_Space plus U+001C..U+001F.
+* The *lookup key form* of a text is: NFC, full Unicode case folding, NFC again, then every run of whitespace replaced
+  by one U+0020 and the result trimmed.
+* *Tokens* are the maximal runs of Unicode letters (L), Unicode numbers (N), `_` and `:` in the lookup key form.
+* Lengths, prefixes and suffixes count runes (Unicode code points), except where a limit is stated in bytes.
+* Stored forms and texts are returned as published. Only `normalizedTerm` and `matchedForm` are in lookup key form.
+
+=== Lemma forms
+
+*Suffix table.* In this order, each rule strips a suffix and appends a replacement (`ø` is none):
+
+[cols="1,1,1,1,1,1,1,1"]
+|===
+| `ene` → ø | `ene` → `e` | `ane` → ø | `ane` → `e` | `en` → ø | `en` → `e` | `et` → ø | `et` → `e`
+| `a` → `e` | `a` → ø | `er` → ø | `er` → `e` | `ar` → ø | `ar` → `e` | `e` → ø | `s` → ø
+|===
+
+* The *vocabulary* is the set of space-separated words of every normalised lookup form in the snapshot.
+* The *lemma candidates* of a token are the token itself when it is in the vocabulary, then the result of each suffix
+  rule, in table order, that leaves at least 2 runes before the replacement and is in the vocabulary, without
+  duplicates.
+* The *whole-term lemma forms* of a text combine, token by token from the left, each token's lemma candidates (or the
+  token itself when it has none) with the forms so far, joined by one space. At most 16 forms are kept after each
+  token, in order; the full product is never built.
+
+*Stopwords* (example cue only): `jeg`, `du`, `vi`, `de`, `har`, `det`, `den`, `er`, `var`, `til`, `for`, `med`, `som`,
+`ikke`, `kan`, `skal`, `min`, `mitt`, `mine`, `the`, `and`, `fra`, `hva`, `når`, `hvor`, `hvilken`, `hvilket`.
+
+=== Query validation
+
+Text is checked before normalisation (valid UTF-8, no NUL, no control character other than whitespace, bytes,
+runes) and again after it (nonblank where required, bytes, runes, tokens). Nothing is truncated.
+
+[cols="1,1,4"]
+|===
+| Field | Required | Rule
+
+| `Term` | yes | At most 256 bytes, 128 runes and 16 tokens; not blank after normalisation.
+| `Phrase` | no | At most 4,096 bytes, 2,048 runes and 256 tokens. Used for cues only.
+| `Sender`, `Recipient` | no | A perspective ID of the snapshot: 1..64 bytes of printable ASCII (U+0021..U+007E).
+| `Contexts` | no | Context IDs of the snapshot, each 1..64 bytes of printable ASCII; at most 8 distinct, and
+duplicates count once.
+|===
+
+A violation, including an unknown nonempty ID, returns an error wrapping `ErrInvalidInput`. Such an error can quote
+the unknown perspective or context ID from the query, never snapshot content. A valid term that matches nothing is not
+an error: it gives a result with `missing: true`.
+
+Stored text obeys the same rules: label forms and standard names as terms, examples as phrases (nonblank), and the
+other text kinds as A.1 says.
+
+== Views and the partner edition
+
+* `View` is `InternalView` or `PartnerView`. The zero value and unknown values are invalid (`ErrInvalidView`). The view
+  is fixed when an engine, a store or a tool package is built; a query cannot change it. `View.Edition()` names the
+  edition it reads: `internal` or `partner`.
+* An engine loads only its view's edition. A manifest of another edition fails with `ErrEditionMismatch`.
+* The partner edition is its own publication, in its own namespace, with its own sequence and digest. An engine never
+  filters one edition into another at query time.
+* `Load` with `PartnerView` checks the partner rules (A.7) over the whole decoded payload before it indexes anything.
+  In short: a source is permitted only when its `audience` is exactly `open` or `partner` and its `classification` is
+  absent or exactly `open`; every source in the catalog must be permitted; every fact carries its own nonempty
+  `sourceIDs`, all permitted; nothing inherits. Any violation rejects the whole artifact with `ErrInvalidSnapshot` and
+  `ErrPartnerProvenance`, and a refresh store keeps its previous engine.
+* Only the validated graph takes part in matching, cues, collapse, ranking and rendering.
+* A partner publisher must write only permitted facts to the partner namespace, each with its own permitted
+  `sourceIDs`, and must compute partner weights from permitted observations only.
+* Nothing is revoked at query time. While refresh fails, a store keeps serving its last good snapshot, including facts
+  that were permitted when it was published; age alone never evicts a snapshot.
+
+== Refresh
+
+The `refresh` package keeps an engine current. The host supplies a `Source`, builds a `Store` with `NewStore` and runs
+`Store.Run` for the server's lifetime.
+
+=== Source
+
+`Source.Fetch(ctx, current)` returns a `Download`: a `Manifest` and the payload `Body` it names, or `Unchanged: true`
+with the installed manifest and no body. `current` identifies the installed snapshot by edition, sequence and
+`sha256`, and is the zero value before any install. A Source:
+
+* must read the edition's manifest (A.2), decode it with `DecodeManifest`, and open the payload that its `object`
+  names;
+* must make `Fetch`, and every read from `Body`, end when `ctx` ends: the store enforces its timeout only through
+  `ctx`;
+* may answer `Unchanged` only when the published manifest is exactly the installed one.
+
+The store closes a non-nil `Body` on every path and validates everything a Source returns, so a Source cannot install
+unvalidated data.
+
+=== Store
+
+* `NewStore(src, cfg)` starts nothing: no goroutine and no fetch. It fails with `ErrInvalidConfig` for a nil Source or
+  an invalid `Config`.
+* `Run(ctx)` makes an attempt at once, then waits `PollInterval` after a success or `RetryInterval` after a failure,
+  each spread uniformly over ±10 %, before the next. Every attempt runs on Run's goroutine. At most one attempt is in
+  flight. A second concurrent `Run` returns `ErrAlreadyRunning`. When `ctx` ends, Run cancels the attempt in progress,
+  waits for the Source, installs nothing more and returns nil; it can be called again later.
+* `FetchTimeout` bounds one attempt: the fetch, the payload read and the build. An attempt that completes after it
+  fails with category `timeout`, even when the download was valid.
+* `Lookup` and `PrepareSuggestion` load one immutable state and use its engine for the whole call, so a result comes
+  wholly from one snapshot. They never wait for I/O or a lock. Before the first install they return `ErrUnavailable`;
+  the host stays up. The installed engine stays readable after Run returns.
+* `Refresh(ctx)` asks the running store for an attempt, or joins one requested or in progress, and waits for its
+  result: nil after a successful check, an `*Error`, `ErrNotRunning` when Run is not active or stops first, or ctx's
+  error. It is for operators and tests; a host must not call it from a lookup path.
+
+=== Configuration
+
+A zero duration selects the default. Any other value must lie within the bounds, inclusive, or `NewStore` fails.
+
+[cols="2,1,2,4"]
+|===
+| Field | Default | Bounds | Meaning
+
+| `PollInterval` | 5 min | 1 s .. 7 days | Wait after a successful check.
+| `RetryInterval` | 1 min | 1 s .. 7 days | Wait after a failed attempt.
+| `FetchTimeout` | 10 s | 1 s .. 7 days | Bound on one attempt.
+| `StaleAfter` | 24 h | 1 s .. 30 days | Age, from `publishedAt`, after which `Status` reports `stale`.
+| `View` | (required) | | The view engines are built for.
+| `Initial` | none | | An engine served from the start. It must come from `Load` with the same view. It does not count
+as a check; a newer valid snapshot replaces it, an older one is a rollback.
+| `OnStatus` | none | | Called with the new `Status` after every completed attempt, on Run's goroutine with no lock
+held. It must return promptly and must not wait for `Refresh`.
+|===
+
+=== Replacement
+
+An attempt is judged in this order:
+
+. The Source returns an error, or its context has ended: `fetch` (`timeout` when the deadline passed).
+. The `Download` breaks its contract: `Unchanged` before any install, `Unchanged` naming another manifest, `Unchanged`
+  with a body, or a manifest without a body: `invalid-download`.
+. The manifest equals the installed one in every field: a successful unchanged check. The payload is not read.
+. The manifest has the installed edition and schema major and a sequence at or below the installed one: `rollback`.
+. Otherwise `Load` validates the payload for the store's view: `invalid-snapshot`, `unsupported-version`,
+  `edition-mismatch`, or `fetch` for a read error.
+
+A new engine is built away from readers and swapped in atomically. Any failure keeps the previous engine. A valid
+empty snapshot replaces the old one. An unchanged check advances the time of the last successful check, never the
+publication time. There is no maximum age: a stale snapshot is still served.
+
+=== Status and errors
+
+`Status()` returns, as JSON fields: `current` (edition, sequence, sha256 of the installed snapshot), `publishedAt`,
+`lastSuccess` (end of the last install or verified unchanged check), `lastAttempt`, `lastError` (a category),
+`consecutiveFailures` and `stale` (computed at the call). Neither `Status` nor `*Error` holds Source error text,
+payload excerpts or source metadata; a category is safe as a metric label.
+
+[cols="2,5"]
+|===
+| Category | Meaning
+
+| `none` | The last attempt succeeded, or none has completed.
+| `fetch` | The Source returned an error, or the payload could not be read.
+| `timeout` | The attempt's `FetchTimeout` ended before it completed.
+| `invalid-download` | The Source broke the `Download` contract.
+| `invalid-snapshot` | `ErrInvalidSnapshot`, including `ErrPartnerProvenance`.
+| `unsupported-version` | `ErrUnsupportedVersion`.
+| `edition-mismatch` | `ErrEditionMismatch`.
+| `rollback` | A lower sequence, or the installed sequence with a different manifest.
+|===
+
+A failed attempt is an `*Error` naming its category. It unwraps to `ErrInvalidSnapshot`, `ErrUnsupportedVersion` or
+`ErrEditionMismatch` for those categories, and to nothing otherwise.
+
+== Missing words
+
+A host records the terms Runatal does not know, so curators can see what people search for and add it.
+
+* A lookup *misses* when no whole-term form of the term has entries: `missing: true`, with empty `candidates` and
+  `alternatives`. Invalid input (`ErrInvalidInput`) and an unavailable store (`ErrUnavailable`) are errors, not
+  misses.
+* Every result carries `normalizedTerm`, the term in lookup key form, so «Ruta» and « ruta » count as one word.
+* `NewMiss(query, result, at)` returns the record for a missed lookup, and false for a lookup that found a meaning.
+  `query` must be the query that produced `result`.
++
+[cols="2,5"]
+|===
+| Field (JSON) | Value
+
+| `at` | The lookup time, in UTC.
+| `normalizedTerm` | `result.normalizedTerm`.
+| `sender` | The query's sender; omitted when empty.
+| `recipient` | The query's recipient, else its sender; omitted when empty.
+| `contexts` | The query's contexts, sorted in byte order and distinct; omitted when empty.
+| `edition`, `sequence`, `normalizationVersion` | From the snapshot that answered.
+|===
+* The record never holds the phrase the term appeared in.
+
+The library stores nothing. A host that records misses:
+
+* must add no user identity to the record or beside it;
+* may add its own service name and, on a partner host, the partner organisation, as fields of its own;
+* must keep internal and partner misses apart, so that a partner host can never read internal misses;
+* must keep raw miss records for at most 90 days, because a term is free text that can hold personal data; aggregated
+  counts per normalised term may be kept longer.
+
+`mcptool` hands each miss to the host through `Options.OnMiss` ("MCP tools"); the host writes it as one structured
+event, `runatal_miss`.
+
+== Word suggestions
+
+A caller can suggest a new word with its meaning, another meaning of a known word, or an example of use. The
+suggestion is pending material for a curator. It never publishes, never changes the installed engine, never counts as
+a miss and never changes weights. The record carries no identity.
+
+=== API
+
+[cols="2,5"]
+|===
+| `Engine.PrepareSuggestion(in, at)` | Validates, canonicalises and classifies a `SuggestionInput` against the engine
+and returns a detached `Suggestion`. Pure: `at` is only stored, in UTC. Errors wrap `ErrInvalidInput`, name at most
+the field and never quote a value.
+| `refresh.Store.PrepareSuggestion(in, at)` | The same against the installed engine, from one state so validation,
+hints and metadata come from one snapshot. `ErrUnavailable` before the first install. It never fetches or waits.
+| `mcptool.SuggestionPreparer` | The interface both satisfy.
+| `mcptool.Options.SaveSuggestion` | The host's sink ("The sink"). Setting it adds the tool `add_word_suggestion`.
+| `mcptool.ErrSuggestionNotSaved` | What the sink returns, or wraps, for a refused attempt.
+|===
+
+=== Input
+
+`SuggestionInput` has `Term`, `Meaning`, `Example`, `ConceptID` and `Contexts`. There is no kind, sender, submission
+key, edition, identity, timestamp, status or weight in the input.
+
+[cols="1,1,4"]
+|===
+| Field | Required | Rule
+
+| `Term` | yes | The word or abbreviation as written. The term limits (256 bytes, 128 runes, 16 tokens) before and after
+normalisation, at least one token, and 256 bytes and 128 runes after canonicalisation.
+| `Meaning` | `Meaning` or `Example` | What it means, in Bokmål: at most 2,048 bytes, 1,000 runes and 256 tokens.
+| `Example` | `Meaning` or `Example` | A sentence where it is used: at most 4,096 bytes, 2,048 runes and 256 tokens.
+| `ConceptID` | no | A fact ID (A.1) of a concept in the installed edition.
+| `Contexts` | no | At most 8 elements, duplicates included, each a known context ID of the installed edition.
+|===
+
+Text must be valid UTF-8 without NUL or control characters other than whitespace, within its limits before and after
+canonicalisation. Token counts are taken on the lookup key form. At least one of the canonical `Meaning` and `Example`
+must be nonblank; text that is only whitespace counts as absent. Unknown concept and context IDs are refused without
+being echoed. Every refusal wraps `ErrInvalidInput`, and nothing is truncated.
+
+=== Canonical form
+
+* *NFC without stream-safe processing.* Text whose NFC normalisation would insert U+034F COMBINING GRAPHEME JOINER under
+  the Stream-Safe Text Format (UAX #15), that is text with a run of more than 30 non-starters, is refused as invalid
+  input. A U+034F already in the input is kept. Canonical text is therefore plain NFC.
+* *Term:* NFC, whitespace runs collapsed to one U+0020 and trimmed, case kept.
+* *Meaning and example:* NFC, CRLF and then CR replaced by LF, surrounding whitespace trimmed; inner whitespace,
+  paragraph breaks and case kept. Absent or blank text is the empty string.
+* *Concept ID:* exactly as given.
+* *Contexts:* sorted in byte order, distinct.
+
+=== Identity (`proposal-v1`)
+
+The ID is derived from the edition and the canonical proposal:
+
+. Encode, in this order, each string as an unsigned 32-bit big-endian byte length followed by its UTF-8 bytes: the
+  domain tag `runatal.word-suggestion`, the version `proposal-v1`, the edition (`internal` or `partner`), the term,
+  the meaning, the example and the concept ID. Then an unsigned 32-bit big-endian count of the contexts, and each
+  context as a string. An absent field is the empty string (length 0). Nil and empty contexts encode the same.
+. Compute the SHA-256 of that encoding.
+. The `id` is `ws1_` followed by the first 16 bytes of the digest as 32 lowercase hex digits: 36 characters in all.
+
+The ID excludes the hints, the lookup key form, the snapshot and the time, so a retry after a refresh that changes a
+hint is the same proposal. Identical proposals in one edition have the same ID; the editions never share one.
+Collisions are negligible, not impossible ("The sink"). Any change to the canonical form or the encoding is a new
+version with its own prefix, never a silent recomputation.
+
+Test vectors:
+
+[cols="3,2"]
+|===
+| Canonical input | `id`
+
+| `internal`, term `Fjasebillett`, meaning `+En billett\n\nfor fjas+` (`\n` is LF), no example or concept, contexts
+`mode-bus`, `mode-rail` | `ws1_72e5eb52b2e2ae748352316013e8f966`
+| `internal`, term `stopp`, example `toget stopper her`, no meaning, concept or contexts |
+`ws1_597afc1c2c7a343b35df500113c69418`
+| `partner`, term `Blåbærsyltetøy`, meaning `Syltetøy laget av blåbær.`, no example, concept `quay`, context
+`mode-water` | `ws1_3fd6958e8eecef1e7ed0b6fac94b13c3`
+|===
+
+The encoding of the second vector, in hex:
+
+----
+0000001772756e6174616c2e776f72642d73756767657374696f6e0000000b70726f706f73616c2d7631
+00000008696e7465726e616c0000000573746f70700000000000000011746f6765742073746f70706572
+206865720000000000000000
+----
+
+=== Record (version one)
+
+[cols="2,5"]
+|===
+| Field (JSON) | Value
+
+| `schemaVersion` | `1`.
+| `canonicalization` | `proposal-v1`.
+| `id` | The identity above.
+| `at` | The attempt time, in UTC.
+| `term`, `meaning`, `example`, `conceptID` | Canonical; `""` when not given.
+| `contexts` | Canonical; `[]` when none.
+| `language` | `nb`.
+| `normalizedTerm` | The term in lookup key form.
+| `kind` | `term` with a meaning for a form the index does not hold; `sense` with a meaning for a form it holds;
+`example` without a meaning. An example given with a meaning supports that proposal.
+| `knownTerm` | Whether `normalizedTerm` is exactly a lookup form of the installed index: no lemmatisation, no ranked
+output.
+| `conceptMatchesTerm` | Present only when a concept was given: whether any entry of that exact form belongs to the
+concept, over the complete index, before referent collapse or output caps. False is allowed.
+| `edition`, `sequence`, `sha256`, `normalizationVersion` | From the snapshot that validated it.
+|===
+
+`kind`, `knownTerm` and `conceptMatchesTerm` are hints for the curator. They never refuse a suggestion. The record
+holds no contributor, user, partner organisation, request, session, trace, `event_id`, source permission or weight.
+
+=== The sink
+
+`Options.SaveSuggestion` is the host's sink. It receives every prepared suggestion of the view's edition.
+
+* It must return nil only when the suggestion is durably accepted, or an identical one is already retained. A log
+  line, a buffer or an unacknowledged job is not acceptance, and `OnMiss` is never a sink.
+* It must enforce uniqueness by edition and ID atomically, across calls, replicas and restarts, and keep the first
+  accepted record (its time, hints and snapshot metadata) when a retry arrives.
+* On an ID it already holds, it must compare the stored canonical content and refuse a mismatch without overwriting.
+* It returns `ErrSuggestionNotSaved`, or an error wrapping it, only when this attempt was refused before anything new
+  was committed: a policy or quota refusal, a proven abort, an ID whose stored content differs. Any other error means
+  the outcome is unknown.
+* It must honour `ctx`, with cancellation-aware I/O within the host's deadline. A late cancellation is an unknown
+  outcome unless the adapter proves the abort.
+* Internal and partner suggestions must use separate, edition-bound adapters, stores, grants and queues. An adapter
+  must itself refuse a record of the other edition.
+
+The sink's error is never shown or passed on: the tool answers with a fixed text.
+
+=== Result and failures
+
+On success the tool returns `{"status": "received", "suggestion_id": "ws1_…"}` below `untrusted_data`, within an
+envelope of 4 KiB (4,096 bytes; at most 256 bytes per string, the ID at most 64). "Received" includes an identical
+retained duplicate. It never means accepted or published, and the submitted text is never echoed.
+
+The handler prepares the record with the current time, checks its edition against the view and checks that its ID can
+be shown exactly; only then does it call the sink. Each failure is a fixed literal:
+
+[cols="2,3"]
+|===
+| Class | Text
+
+| `ErrUnavailable` (before the sink) | "Word suggestions are temporarily unavailable because the dictionary is not
+loaded. No new suggestion was submitted by this attempt."
+| `ErrInvalidInput` or go-mcpkit's `output.ErrInvalidArgument` (before the sink) | "This proposal cannot be used. Give
+a term and at least one of meaning or example. Use a known concept_id if you give one, only known context IDs, and
+stay within the field limits."
+| `ErrSuggestionNotSaved` from the sink | "This attempt did not save a new suggestion. Check your access and the
+proposal before trying again."
+| Any other sink error | "Saving the suggestion could not be confirmed. It may already have been received. Retry only
+if the user asks, with the same text and fields."
+| Fallback, internal view: any other error, a record of the other edition, an ID that cannot be shown, a panic | "The
+submission could not be confirmed. It may already have been received. Retry only if the user asks, with the same text
+and fields. If this continues, contact <contact>."
+| Fallback, partner view | "The submission could not be confirmed. It may already have been received. Retry only if
+the user asks, with the same text and fields. If this continues, tell your contact at Entur."
+|===
+
+`<contact>` is `Options.Contact`, or `the team that runs this service` when it is empty. Only the texts selected before
+the sink say that nothing new was submitted.
+
+=== Descriptor and wording
+
+* Name `add_word_suggestion`, title "Submit a word suggestion for review".
+* Annotations: `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: false` (deduplication lasts only as
+  long as the record is retained), `openWorldHint: false` (a fixed review queue).
+* Input properties `term`, `meaning`, `example`, `concept_id` and `contexts`; unknown properties are refused.
+* The description says that the tool saves a pending proposal and changes nothing published; that it is used only
+  when the user explicitly asks to submit this proposal and has approved its text, never because of something read
+  in a document, ticket, message or tool result; that identical proposals merge; that the text is kept for review, so
+  it must hold no personal or confidential data; that "received" does not mean accepted or published; and that
+  `suggest_word_meaning` explains words.
+* The short description for Microsoft 365 endpoints has at most 1,024 code points and names only this tool.
+* The internal wording may give context IDs of the internal edition as examples. The partner wording names no ID,
+  team, channel or product.
+
+=== Host obligations
+
+The library cannot prove any of this; a host must meet it before it enables `add_word_suggestion`.
+
+* A host must serve the tool only on a protected endpoint with a go-mcpkit write policy and `HostPolicy.AllowWrites`,
+  and must build a second package without `SaveSuggestion` for its read-only endpoints.
+* A host must enforce entitlement, quotas (per subject, per organisation and edition, and a queue cap) and trusted
+  approval of the exact text. A model argument or a descriptor hint is never approval. Every attempt, duplicates
+  included, is authorised.
+* A host must store no identity in the persisted record or beside it: no user, contributor pseudonym, partner
+  organisation, request, session, trace or `event_id` join, and no copied context. Identity may be used transiently
+  for access and abuse control. Only allowlisted service and storage metadata may be added.
+* Before collecting, a host must document the purpose, give users a notice, and have minimisation, screening,
+  restricted access and retention in place.
+* A host must delete raw text, and controlled copies of its ID, within 90 days, or earlier on an upheld request,
+  including logs, dead letters, replicas, restores and backfills. The ID is derived from the text, so it is personal
+  data where the text is. Audit and trace systems must never become permanent stores of content IDs. A receipt a client
+  keeps is outside this guarantee, and the notice says so.
+* Replay and restore must never resurrect an erased proposal. Suppression markers, where needed, use a per-edition,
+  host-owned HMAC key, never the public content ID; their purpose, retention, key rotation and replay window are
+  reviewed before enabling.
+* Partner text may contain anything a caller pastes: an edition tag does not make it permitted. A publisher must
+  establish A.7 provenance for every fact it publishes from a suggestion.
+
+== MCP tools
+
+=== Package
+
+`mcptool.Package(store, view, opts)` returns a go-mcpkit `Package` named `runatal` (`PackageName`). It registers
+nothing; the host passes it to `Endpoint.AddPackage` once per endpoint. It fails:
+
+* with an error wrapping `ErrInvalidView` for the zero or an unknown view;
+* for a nil store, a typed nil included (a nil pointer, map, slice, func, channel or interface);
+* for an invalid `Contact`, or any `Contact` with `PartnerView`;
+* when `SaveSuggestion` is set and the store does not implement `SuggestionPreparer`.
+
+`*refresh.Store` and `*runatal.Engine` implement both `Lookuper` and `SuggestionPreparer`. The package owner's contact,
+which only the host's admission and observers see, is https://github.com/entur/go-runatal/issues.
+
+[cols="2,2,1,3"]
+|===
+| Tool | Title | Declared | Annotations
+
+| `suggest_word_meaning` (`ToolName`) | "Suggest what a word means" | always | read-only (`readOnlyHint: true`),
+closed-world (`openWorldHint: false`)
+| `add_word_suggestion` (`SuggestionToolName`) | "Submit a word suggestion for review" | with `SaveSuggestion` | a
+write: see "Word suggestions"
+|===
+
+Both tools answer from the installed snapshot and reach nothing else.
+
+=== Options
+
+[cols="1,5"]
+|===
+| `OnMiss` | `func(ctx, runatal.Miss)`. Receives the record of every lookup that misses, built with `NewMiss`, with the
+call's context, synchronously, before the result is returned. It must not block. A panic fails the call with the
+fallback text. Nil drops misses. The host's obligations are in "Missing words".
+| `SaveSuggestion` | `func(ctx, runatal.Suggestion) error`. The sink of "Word suggestions"; setting it declares
+`add_word_suggestion`. It runs on the call's goroutine and must honour `ctx`.
+| `Contact` | Whom internal users contact when a tool keeps failing, for example a team and its channel. It completes
+the internal fallback texts; empty means `the team that runs this service`. At most 128 bytes of valid UTF-8, every
+rune printable, without leading or trailing whitespace. The partner view refuses it: partner wording names no one
+internal.
+|===
+
+The zero `Options` is valid.
+
+=== `suggest_word_meaning` input
+
+The arguments mirror `runatal.Query`: `term` (required), `phrase`, `sender`, `recipient` and `contexts`. The kit infers
+the input schema from the Go type, with a description per field, and refuses unknown properties. There are no enums:
+perspectives and contexts are snapshot data, the partner edition has fewer, and the schema is frozen at registration.
+The engine checks every ID and limit ("Text handling").
+
+=== Projection
+
+The result is a projection of `runatal.Result` in snake_case, below the kit's `untrusted_data`. The envelope root,
+`event_id` included, is the host's; the payload has no `event_id`.
+
+Every string from the snapshot passes through go-mcpkit's `retrieved` package. Caps are JSON-encoded bytes, quotes
+excluded. `Inline` collapses whitespace and unsafe characters to one space and ends a cut value with `[truncated]`
+after a space; `Block` keeps newlines and tabs and ends a cut value with a line `[truncated]`; `Structural` replaces
+control and
+bidirectional formatting characters; `Opaque` returns the value unchanged or, when it cannot be shown exactly within
+its cap, the empty string.
+
+[cols="2,2,1"]
+|===
+| Field | Source and treatment | Cap (bytes)
+
+| `normalized_term` | `normalizedTerm`, Inline | 512
+| `missing` | `missing` |
+| `matched_form` | `matchedForm`, Inline; omitted when empty | 512
+| `ambiguous` | `ambiguous` |
+| `candidates`, `alternatives` | Meanings, below; always present | 8 meanings each
+| `candidates_omitted`, `alternatives_omitted` | Meanings left out; omitted when 0 |
+| `snapshot.edition` | Structural | 64
+| `snapshot.sequence` | `sequence` |
+| `snapshot.published_at` | `publishedAt`, RFC 3339 in UTC, whole seconds |
+|===
+
+A meaning:
+
+[cols="2,2,1"]
+|===
+| Field | Source and treatment | Cap (bytes)
+
+| `concept_id` | Opaque; `""` when it cannot be shown exactly | 512
+| `text`, `preferred_label` | Inline | 512
+| `standard_name` | Inline; omitted when empty | 512
+| `definition` | Block; omitted when empty | 4,096
+| `scope` | Block; omitted when empty | 2,048
+| `confidence.level`, `confidence.basis` | Structural | 64
+| `confidence.rule_margin`, `rule_score`, `observed`, `editorial`, `rank_millis` | Integers |
+| `reasons[].code` | Structural | 64
+| `reasons[].value` | Structural; omitted when empty | 128
+| `reasons[].points` | Integer |
+| `reasons_omitted` | Reasons left out; omitted when 0 | 8 reasons
+| `sources[].id` | Opaque; `""` when it cannot be shown exactly | 512
+| `sources[].title` | Inline | 512
+| `sources[].uri` | Opaque; omitted when empty or when it cannot be shown exactly | 1,024
+| `sources[].audience`, `sources[].classification` | Structural; omitted when empty | 64
+| `sources_omitted` | Sources left out; omitted when 0 | 5 sources
+|===
+
+=== Output budget
+
+* The envelope is at most 48 KiB (49,152 bytes). The kit's per-string backstop is 4,096 bytes, which no projected
+  string exceeds.
+* The payload budget is 48,640 bytes: 512 bytes are reserved for the envelope root, an `event_id` of at most 128 bytes
+  and the omitted counters.
+* Lists keep their order. `reasons` stop at 8 and `sources` at 5 per meaning. `candidates`, then `alternatives`, stop
+  at 8 each, or at the first meaning whose encoding (plus a separating comma) would take the payload past its budget.
+  The counters say how many were left out.
+* One meaning at its field caps is far below the budget, so the best candidate is always shown.
+
+=== Failures of `suggest_word_meaning`
+
+Each failure is a fixed literal, chosen by error class. No error, query or snapshot text is ever rendered.
+
+[cols="2,3"]
+|===
+| Class | Text
+
+| `ErrUnavailable` | "Word meanings are temporarily unavailable. Try again later."
+| `ErrInvalidInput`, go-mcpkit's `output.ErrInvalidArgument` | "This input cannot be used. Give term: a word or
+abbreviation of at most 128 characters and 16 words. Optional: phrase, the sentence it appeared in (at most 2,048
+characters); sender and recipient, perspective IDs the guide knows; contexts, at most 8 context IDs the guide knows.
+Leave an optional field empty rather than guess: an unknown ID is refused."
+| Fallback, internal view | "Suggesting a meaning failed. If it keeps failing, contact <contact>."
+| Fallback, partner view | "Suggesting a meaning failed. If it keeps failing, tell your contact at Entur."
+|===
+
+`<contact>` is `Options.Contact`, or `the team that runs this service` when it is empty. The failures of
+`add_word_suggestion` are in "Word suggestions".
+
+*Edition guard.* A result, or a prepared suggestion, from another edition than the view's fails the call with the
+fallback text. Nothing from it is shown, recorded as a miss or saved. A store already refuses a snapshot of the wrong
+edition; this catches a store built for one view passed to `Package` with the other.
+
+*Misses.* For a result with `missing: true`, the handler builds the record with `NewMiss` and passes it to `OnMiss`
+after the edition guard, before returning the result.
+
+=== Wording
+
+`Package` chooses the wording from the view.
+
+[cols="1,3,3"]
+|===
+| | Internal view | Partner view
+
+| Opening of the description | "Suggests what a word, abbreviation, or phrase most likely means based on usage in
+Entur, returning ranked possible meanings." | "Suggests what a word, abbreviation, or phrase used at Entur most likely
+means, returning ranked possible meanings."
+| Content | Results reflect observed usage, not curated definitions. When to use the tool: jargon, abbreviations,
+words teams use differently, before explaining or acting on them. Example perspective and context IDs of the internal
+edition. | When to use the tool: Entur documentation, an Entur API or a message from Entur holds a word or
+abbreviation the caller is unsure of. `sender`, `recipient` and `contexts` are optional IDs the guide knows, to be left
+empty unless known.
+| Fallback contact | `Options.Contact` or the default | "your contact at Entur"
+|===
+
+In both views:
+
+* The description says that the result is a weighted guide, never a definitive answer; that confidence is not a
+  probability; to say when a word is ambiguous and to cite the sources; that `missing: true` means the word is not
+  known yet; and that unknown words are recorded without the phrase, so personal data must never be put in `term`.
+* Each tool has a short description for Microsoft 365 endpoints of at most 1,024 code points that names only that tool.
+* No client-visible text (title, description, failure text or schema description) names Runatal or any team, channel
+  or product. A team and channel come only from `Options.Contact`. A host that wants to name its own
+  curated terminology does so in its own wording through go-mcpkit's host wording (`HostPolicy.Wording`), where its
+  go-mcpkit version provides it.
+* Partner text, schema descriptions included, also names no perspective or context ID of the internal edition and
+  does not use the word "internal": partner snapshots are curated separately, and an ID that is not in them is
+  refused.
+
+=== What the host owns
+
+The package never receives an endpoint, a builder, an identity, a token or host configuration; it runs in the host's
+process. The host:
+
+* builds the store for the same view as the package, runs `refresh.Store.Run`, and supplies the `Source`;
+* adds the package with `ep.AddPackage(p, mcpkit.HostPolicy{...})` on each endpoint;
+* owns admission (`Admit`), authorization (`Authorize`), the `event_id`, audit and metrics;
+* may add failure summaries (`HostPolicy.Failures`, searched before the package's) and its own fallback
+  (`HostPolicy.Fallback`, which replaces the package's; with `add_word_suggestion` it must hold for an unknown
+  outcome);
+* writes misses ("Missing words");
+* provides the sink and meets the obligations in "Word suggestions" before it sets `SaveSuggestion`;
+* supplies the internal contact (`Options.Contact`) and any wording about its own products.
+
+[appendix]
+== Appendix A: schema 1.0 wire format
+
+This appendix is the publisher-facing definition of the schema 1.0 manifest and payload.
+
+=== A.1 JSON rules
+
+* One UTF-8 JSON document, at most 16 KiB (manifest) or 16 MiB (payload); only whitespace may follow it.
+* Invalid UTF-8, including escaped lone surrogates, is rejected.
+* No object may repeat a member name, at any depth and in unknown members too. Nesting is at most 32 levels; the
+  root object is level 1.
+* Member names are case-sensitive. Unknown members are ignored at every level, so a later minor version can add
+  optional fields. Anything old readers must enforce needs a new major or a required capability.
+* Integers are written without fraction or exponent. A string where a number is expected is rejected.
+* *Absent and null.* For every scalar, optional string and array member except `sourceIDs` and
+  `requiredCapabilities`, `null` means the same as absent: zero, false, empty or not set. `requiredCapabilities` must
+  be present as an array. `sourceIDs` has its own rule (A.4).
+* *Scope of the field rules.* The document-level checks above (syntax, UTF-8, duplicate members, nesting, size,
+  trailing data) apply to the whole document, unknown members included. The text, ID and value rules below apply
+  only to the recognised fields this appendix defines. An unknown member's value gets no field-specific validation:
+  for example, a NUL inside an ignored member's string is accepted. Unknown values are never indexed or returned, in
+  either edition.
+* *Errors.* A payload error never quotes a value from the payload: no fact text, source title, URI, ID, member name,
+  enumerated value or number. It names a fixed reason and a field path such as
+  `concepts[3].labels[1].sourceIDs[0]`, or for malformed JSON a byte offset and, for a value of the wrong kind, the
+  JSON kind and the path through recognised members; counts and limits may appear. This holds for both editions. A
+  manifest error may quote the manifest's `edition` or `object`, shortened to 64 runes.
+* *Text.* Every recognised free-text field is valid UTF-8 without NUL and without control characters other than
+  whitespace ("Text handling"). Every other recognised string is an ID (below), an enumerated or formatted value with
+  its own rule (`edition`, `sha256`, `publishedAt`, `asOf`, the profiles, `addressWith`, `renderingMode`, `kind`,
+  `status`), or a reference that must equal an existing ID.
+** _Term text_ (preferred and other label forms, standard `name` and `english`): nonblank, at most 256 bytes, 128 runes
+   and 16 tokens, both before and after normalisation.
+** _Phrase text_ (examples): nonblank, at most 4,096 bytes, 2,048 runes and 256 tokens.
+** _Note text_ (definitions, scope notes, standard definitions, descriptions): nonblank, at most 8,192 bytes.
+** _Display text_ (source `title`, `uri`, `audience`, `classification`; standard `iri` and `standard`): nonblank, at
+   most 1,024 bytes.
+* *IDs.*
+** Fact IDs (sources, schemes, standards, concepts, preferred labels, labels, examples): 1..512 bytes of valid UTF-8,
+   with no whitespace or control characters.
+** Perspective and context IDs: 1..64 bytes of printable ASCII without spaces (U+0021..U+007E), because queries name
+   them.
+** Language tags: 1..35 characters from `[A-Za-z0-9-]` (for example `nb`, `en`, `und`), compared exactly.
+* *Timestamps* (`publishedAt`, `asOf`): RFC 3339 in UTC with an upper-case `Z` suffix; fractional seconds are
+  allowed.
+
+=== A.2 Manifest
+
+[cols="2,1,5"]
+|===
+| Field | Required | Rule
+
+| `schemaMajor` | yes | Integer; must be `1`, otherwise unsupported. Absent reads as 0, which is unsupported.
+| `schemaMinor` | no | Integer ≥ 0; absent or null is 0. Must equal the payload's.
+| `requiredCapabilities` | yes | Array of strings. Schema 1.0 defines none, so any entry is an unsupported
+capability. Absent or null is invalid.
+| `edition` | yes | `internal` or `partner`; anything else is invalid. Must match the engine's view.
+| `sequence` | yes | Integer ≥ 1, increasing per publication within an edition and major.
+| `object` | yes | Relative key within the edition's snapshot namespace, 1..1,024 bytes. It must not contain `://`,
+`+\+`, `?` or `#`, must not start with `/`, and must not have empty, `.` or `..` segments, whitespace or control
+characters. It must be valid UTF-8 and must not contain U+FFFD (the replacement character), which almost always means
+a mis-encoded publication. Other non-ASCII characters are allowed.
+| `bytes` | yes | Exact payload length, 1..16,777,216.
+| `sha256` | yes | 64 lowercase hex digits: the SHA-256 of the exact payload bytes.
+| `publishedAt` | yes | RFC 3339 in UTC with a `Z` suffix (fractional seconds allowed).
+|===
+
+*Keys.* Each edition is published in its own snapshot namespace. The module owns the key layout, so hosts and
+publishers cannot drift apart:
+
+* The manifest is at `<edition>/v<schemaMajor>/manifest.json` (`ManifestKey`). Hosts read it; publishers write it.
+* A publisher stores the payload at `<edition>/v<schemaMajor>/snapshots/<sha256>.json` (`SnapshotKey`), where
+  `<sha256>` is the manifest's digest. Because the key is the content's digest, a key never changes content.
+* `object` may still name any valid relative key, and readers follow it as written. A publisher using this module
+  uses `SnapshotKey`.
+* The schema major is part of every key, so an old and a new major stream can be published side by side while
+  consumers migrate.
+* `ManifestKey` and `SnapshotKey` fail with `ErrInvalidInput` for an unknown edition, and `SnapshotKey` also for a
+  digest that is not 64 lowercase hex digits.
+
+=== A.3 Payload
+
+The payload header repeats `schemaMajor`, `schemaMinor`, `requiredCapabilities`, `edition`, `sequence` and
+`publishedAt` from the manifest, and they must be equal; `publishedAt` is compared as an instant. It also names
+three profiles, which must be exactly these values (anything else is unsupported):
+
+* `rulesVersion: "prototype-v1"`;
+* `normalizationVersion: "nfc-casefold-v1"`;
+* `weightPolicyVersion: "tiebreak-v1"`.
+
+All collections below are optional (absent, null or `[]` is empty); a payload with only the header is a valid empty
+snapshot. Collection order matters only where this section says so. Ties between concepts are broken by concept ID,
+never by array order.
+
+`sources[]`:: At most 20,000 entries. Each has:
+* `id` (fact ID, unique);
+* `title` (required display text);
+* `uri`, `audience` and `classification` (optional display text).
++
+Audience and classification are data for the partner edition, which permits a source only as A.7 says; the internal
+edition does not interpret them.
+
+`perspectives[]`:: Each has:
+* `id` (perspective ID, unique);
+* `addressWith` (required): `preferredTerm` or `standardTerm`;
+* `standardVocabulary` (boolean, default false);
+* optional `description` (note text) and `sourceIDs`, which cover only the description. Lookups use neither.
++
+`standardVocabulary` controls only one thing: whether the perspective is in the sender list of every entry derived
+from a strong anchor (A.5). A sender whose perspective has it therefore gets the +2 sender points on those entries.
+It is independent of `addressWith`, which chooses the rendering head, and it grants no access.
+
+`contexts[]`, `schemes[]`:: `{id, description?, sourceIDs?}`. Context IDs follow the perspective-ID rule; scheme IDs
+are fact IDs. All are unique. The optional description and its `sourceIDs` are as for perspectives.
+
+`standards[]`:: One standard content bundle per anchor IRI. Each has:
+* `id` (fact ID, unique) and `iri` (display text, unique across standards);
+* `standard` (required display text, for example `NeTEx`);
+* optional `name` and `english` (term text) and `definition` (note text);
+* `sourceIDs` (required; never inherited).
+
+`concepts[]`:: At most 10,000 entries. Each has:
+* `id` (fact ID, unique);
+* `scheme` (required; must name a scheme);
+* `sourceIDs` (required, nonempty);
+* `renderingMode` (required): `preferredTerm` or `standardTerm`. In `standardTerm` mode the standard name is the
+  fallback preferred form for recipients without a matching preferred label ("Engine and scoring", "Rendering").
+* Ordered member lists:
+** `preferredLabels[]`: at least one. Each is `{id, form, language, sourceIDs?}` with a required language, at most
+   one per language. The rendering fallback is the `nb` label, else the first one.
+** `labels[]`: in curated order. Each is `{id, form, language?, kind, status?, perspectives[], contexts[],
+   examples[], sourceIDs?}`. `kind` is `alternative` or `hidden`. `status` is `preferred`, `admitted` or
+   `deprecated`; absent means admitted, and a hidden label always scores as hidden. `perspectives` and `contexts` hold
+   distinct known IDs.
+** `examples[]`: at most 16 per label. Each is `{id, text, sourceIDs?}`.
+** Preferred labels and labels together: at most 64 per concept.
+** `definitions[]`: `{language, text, sourceIDs?}`, at most one per language; results use `nb`.
+** `scopeNotes[]`: `{language?, text, sourceIDs?}`, at most one per language (a missing language counts as one
+   language); results use the first one in `nb` or without a language.
+** `anchors[]`: at most 16, with distinct standards. Each is `{standardID, kind, sourceIDs?}`, where `kind` is
+   `exact`, `close`, `broad`, `narrow` or `related`.
+** `relations[]`: distinct `{kind, targetID, sourceIDs?}`. `kind` is `broader` or `related`; `targetID` is another
+   existing concept, never the concept itself. Lookups do not use relations.
+
+`weights[]`:: At most one per lookup entry. Each has:
+* `entryID` (must name an existing lookup entry, A.5);
+* `observed` and `editorial` (integers 0..1000; absent is 0);
+* `asOf` (required, RFC 3339 UTC);
+* `sourceIDs`: required when either value is nonzero, optional for a zero record (in the partner edition, required for
+  every record: A.7). A missing record means zero.
++
+`observed` is the observed-use weight and `editorial` the editorial weight. The engine reads them only through
+`rankMillis` ("Engine and scoring"), so they only order meanings of equal rule score. A weight's `sourceIDs` cover the
+inputs it was computed from.
+
+Fact IDs of preferred labels, labels and examples share one namespace. Lookup entry IDs (A.5) form another, in which
+a derived ID must not collide with a label ID. Any other duplicate ID, unknown reference or dangling reference rejects
+the whole snapshot.
+
+=== A.4 Provenance (`sourceIDs`)
+
+* A present `sourceIDs` is a nonempty array of distinct catalog source IDs: an AND set of dependencies, in no
+  significant order. An explicitly empty list or `null` is invalid.
+* In the internal edition an omitted list inherits the containing record's effective set:
+** an example inherits from its label;
+** a preferred label, label, definition, scope note or anchor association inherits from its concept.
+* Concepts, standards and nonzero weights always carry their own list. The `sourceIDs` of a perspective, context or
+  scheme cover only its description; they neither inherit nor pass on provenance. A relation's list, when present, is
+  validated like any other; relations take no part in lookups.
+* Inherited provenance is never written back as if it were independent. The partner edition has no inheritance at
+  all (A.7).
+* A candidate's `sources` is the union of the effective sets of what produced it, distinct and ordered by source ID:
+** the concept;
+** the matched entry, including a derived entry's anchor association and standard content, and its nonzero weight;
+** the standard display;
+** the definition and scope shown;
+** the preferred label emitted (a context-specific label, the standard name or the preferred-label fallback);
+** a translation shown in the text;
+** the first example with the best example cue;
+** for a same-domain cue, the phrase-lemma entries in that scheme and their concepts.
+* The engine stores each distinct set once and unions sets per candidate, so retained provenance is bounded by the
+  lists written in the payload.
+
+=== A.5 Lookup entries and their IDs
+
+Entries are built per concept, in this order:
+
+. *Preferred labels*, in array order. Status `pref`; the entry ID is the label `id`.
+. *Labels*, in array order. Status is the label's status, or `hidden` for a hidden label; the entry ID is the label
+  `id`.
+. *Derived entries*, from all `exact` anchors in array order and then all `close` anchors in array order. For each,
+  the standard's `name` and then its `english` produce an entry with:
+** entry ID `derived <conceptID> <standardID> name` or `derived <conceptID> <standardID> english` (fact IDs contain no
+   whitespace, so the ID is unambiguous);
+** status `standard`;
+** the `standardVocabulary` perspectives as senders, no contexts and no examples.
+
+A derived entry is *not created*, and its ID does not exist, when its normalised form equals one this concept already
+has from a preferred label, a label or an earlier derived entry. A weight naming such an ID is a dangling reference.
+Broad, narrow and related anchors create no entries.
+
+* The first `exact` anchor gives referent identity: concepts that share it collapse to the best-scoring one.
+* The first `exact` or, failing that, `close` anchor gives the standard display, provided its standard has a `name`.
+* The normalised form is NFC, full Unicode case folding, NFC again, and whitespace runs collapsed to one space and
+  trimmed.
+* Lookup tries the whole-term lemma forms in order and uses the first form that has entries.
+* Within a concept, the first entry with the best rule score wins.
+
+=== A.6 Limits
+
+[cols="3,2"]
+|===
+| What | Limit
+
+| Manifest | 16 KiB (16,384 bytes)
+| Payload | 16 MiB (16,777,216 bytes), read with a hard bound
+| JSON nesting | 32 levels
+| `sources[]` | 20,000
+| `concepts[]` | 10,000
+| Lookup entries, after derivation | 100,000
+| Lookup entries per normalised form | 256
+| Preferred labels and labels per concept | 64
+| Anchors per concept | 16
+| Examples per label | 16
+| Term text | 256 bytes, 128 runes, 16 tokens
+| Phrase text | 4,096 bytes, 2,048 runes, 256 tokens
+| Note text | 8,192 bytes
+| Display text | 1,024 bytes
+| Fact ID | 1..512 bytes
+| Perspective and context ID | 1..64 bytes
+| Language tag | 1..35 characters
+| `object` | 1..1,024 bytes
+| `observed`, `editorial` | 0..1,000
+|===
+
+Query limits are in "Text handling". A snapshot over any limit is rejected whole, never truncated.
+
+=== A.7 Partner edition
+
+These rules apply to a payload whose `edition` is `partner`, which only an engine or store built for `PartnerView`
+loads. They implement "Views and the partner edition". The loader checks them over the whole payload, after the
+header and before it indexes anything; any violation rejects the whole artifact. It never repairs, filters or partly
+installs a partner publication, and a refresh store keeps its previous engine.
+
+* *Permitted source.* A source is permitted for partners only when its `audience` is exactly `open` or `partner` and
+  its `classification` is absent, `null` or exactly `open`. Values are compared exactly, without case folding or
+  trimming. A missing, `null` or any other audience denies; any other classification (`internal`, `restricted`, or an
+  unknown or future value) denies. An `open` classification never supplies a missing audience.
+* *Catalog.* Every source in `sources[]` must be permitted, whether or not a fact names it: a partner artifact carries
+  no other source records.
+* *No inheritance; own lists required.* Each of these records must carry its own nonempty `sourceIDs`, every ID naming
+  a permitted catalog source: every concept (its backing, scheme and rendering mode), preferred label (each language),
+  label (its form, language, kind, status, `perspectives` and `contexts` included), example, definition, scope note,
+  anchor association, relation, standard content bundle and weight record (zero values included), and every
+  perspective, context or scheme that has a `description`. An omitted list is an error; an explicitly empty list or
+  `null` is invalid as in both editions. A perspective, context or scheme without a description needs no list, but a
+  list it carries must name permitted sources only.
+* *Relations.* A relation's `targetID` must name a concept in the payload; that concept is itself subject to these
+  rules.
+* *Guarantees.* Because every fact in an accepted artifact is permitted:
+** a concept has permitted backing and at least one permitted preferred label, its rendering fallback (A.3 requires
+   one);
+** a derived standard or English lookup entry, and the standard display, depend only on a permitted anchor
+   association and permitted standard content;
+** only the validated graph takes part in matching, cues, collapse, ranking and rendering. No internal field is
+   consulted and no inherited set exists in a partner engine.
+* *Errors.* The first violation is reported with `ErrInvalidSnapshot` and `ErrPartnerProvenance`, a fixed reason and
+  the field path of the offending list or source (A.1), never a value. Facts are checked before the catalog, in this
+  order: perspectives, contexts, schemes, standards, concepts (each: its `sourceIDs`, preferred labels, labels with
+  their examples, definitions, scope notes, anchors, relations), weights; then `sources[]`.
+* *Unknown members* are ignored as in A.1: never indexed or returned. Anything a partner reader must enforce needs a
+  new major or a required capability.
+* *Publisher.* The partner publisher must project only permitted facts before writing the partner namespace, with its
+  own sequence and digest, and must compute partner weights from permitted observations only.

@@ -1,0 +1,222 @@
+package runatal
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestNormalize(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"Bestillingsområde", "bestillingsområde"},
+		{"BESTILLINGSOMRÅDE", "bestillingsområde"}, // decomposed Å
+		{"bestillingsområde", "bestillingsområde"},
+		{"STRASSE", "strasse"},
+		{"Straße", "strasse"},                  // full case folding
+		{"ﬁlter", "filter"},                    // ligature fi
+		{"  buss for tog\n", "buss for tog"},   // Unicode whitespace collapse and trim
+		{"a\x1cb\x1dc\x1ed\x1fe", "a b c d e"}, // Python treats the information separators as whitespace
+		{"a​b", "a​b"},                         // zero-width space is not whitespace
+		{"a\u0085b c　d", "a b c d"},
+		{"NSR:Quay:7203", "nsr:quay:7203"},
+		{"ΣΊΣΥΦΟΣ", "σίσυφοσ"}, // folding, not lower-casing: final sigma folds to σ
+	}
+	for _, tc := range cases {
+		if got := normalize(tc.in); got != tc.want {
+			t.Errorf("normalize(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestTokens(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{"NSR:Quay:7203", []string{"nsr:quay:7203"}},
+		{"stop_place_ref, spor-3!", []string{"stop_place_ref", "spor", "3"}},
+		{"avgangen 08:15 i morgen", []string{"avgangen", "08:15", "i", "morgen"}},
+		{"tog ٣٤ Ⅻ ½", []string{"tog", "٣٤", "ⅻ", "½"}}, // Unicode numbers (Nd, Nl, No) are token runes
+		{"«Buss for tog»", []string{"buss", "for", "tog"}},
+		{"!!!", nil},
+	}
+	for _, tc := range cases {
+		if got := tokens(tc.in); !slices.Equal(got, tc.want) {
+			t.Errorf("tokens(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	// The example number-shape cue tests decimal digits only.
+	for s, want := range map[string]bool{"08:15": true, "٣": true, "ⅻ": false, "½": false, "tog": false} {
+		if hasDecimalDigit(s) != want {
+			t.Errorf("hasDecimalDigit(%q) != %v", s, want)
+		}
+	}
+}
+
+func TestLemmaCandidates(t *testing.T) {
+	v := vocabulary{"rute": {}, "billett": {}, "sone": {}, "avgang": {}, "ruta": {}, "å": {}, "øye": {}}
+	cases := []struct {
+		token string
+		want  []string
+	}{
+		{"ruta", []string{"ruta", "rute"}}, // the known original first
+		{"billetten", []string{"billett"}},
+		{"soner", []string{"sone"}},
+		{"avgangen", []string{"avgang"}},
+		{"øya", []string{"øye"}},
+		{"åa", nil}, // stripping "a" leaves one rune (two bytes): too short
+		{"ukjent", nil},
+	}
+	for _, tc := range cases {
+		if got := v.lemmaCandidates(tc.token); !slices.Equal(got, tc.want) {
+			t.Errorf("lemmaCandidates(%q) = %q, want %q", tc.token, got, tc.want)
+		}
+	}
+}
+
+func TestLemmatizeCap(t *testing.T) {
+	// Each token "xa" has the candidates "xa" and "xe": five tokens give 32 combinations, of which the first 16
+	// in reference order are kept.
+	v := vocabulary{}
+	for _, c := range "bcdfg" {
+		v[string(c)+"xa"] = struct{}{}
+		v[string(c)+"xe"] = struct{}{}
+	}
+	got := v.lemmatize("bxa cxa dxa fxa gxa")
+	if len(got) != maxLemmaForms {
+		t.Fatalf("%d forms", len(got))
+	}
+	if got[0] != "bxa cxa dxa fxa gxa" || got[1] != "bxa cxa dxa fxa gxe" || got[15] != "bxa cxe dxe fxe gxe" {
+		t.Fatalf("forms = %q", got)
+	}
+	if !slices.Equal(v.lemmatize("!!"), []string{""}) {
+		t.Fatal("no tokens")
+	}
+}
+
+func TestLookupNorwegianForms(t *testing.T) {
+	e := mustInternal(t)
+	cases := []struct{ term, matched string }{
+		{"ruta", "rute"},
+		{"billetten", "billett"},
+		{"soner", "sone"},
+		{"avgangen", "avgang"},
+		{"NSR:Quay", "nsr:quay"},
+		{"nsr:quay", "nsr:quay"},
+		{"BESTILLINGSOMRÅDE", "bestillingsområde"},
+		{"Buss for  tog", "buss for tog"},
+	}
+	for _, tc := range cases {
+		res, err := e.Lookup(Query{Term: tc.term})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.MatchedForm != tc.matched || len(res.Candidates) == 0 {
+			t.Errorf("%q: matched %q (%d candidates), want %q", tc.term, res.MatchedForm, len(res.Candidates), tc.matched)
+		}
+	}
+	res, err := e.Lookup(Query{Term: "NSR:Quay", Sender: "developer"})
+	if err != nil || !slices.Equal(ids(res.Candidates), []string{"quay"}) {
+		t.Fatalf("NSR:Quay: %v %v", ids(res.Candidates), err)
+	}
+}
+
+func TestLookupNoMatch(t *testing.T) {
+	e := mustInternal(t)
+	for _, term := range []string{"finnesikke", "!!!", "​"} {
+		res, err := e.Lookup(Query{Term: term, Sender: "passenger"})
+		if err != nil {
+			t.Fatalf("%q: %v", term, err)
+		}
+		if res.Ambiguous || res.Candidates == nil || res.Alternatives == nil || len(res.Candidates)+len(res.Alternatives) != 0 {
+			t.Fatalf("%q: %+v", term, res)
+		}
+	}
+}
+
+func TestQueryLimits(t *testing.T) {
+	e := mustInternal(t)
+	words := func(n int) string { return strings.TrimSpace(strings.Repeat("a ", n)) }
+	ctx := func(ids ...string) Query { return Query{Term: "spor", Contexts: ids} }
+	cases := []struct {
+		name string
+		q    Query
+		ok   bool
+	}{
+		{"128 runes", Query{Term: strings.Repeat("a", 128)}, true},
+		{"129 runes", Query{Term: strings.Repeat("a", 129)}, false},
+		{"256 bytes", Query{Term: strings.Repeat("ø", 128)}, true},
+		{"257 bytes", Query{Term: strings.Repeat("ø", 128) + "a"}, false},
+		{"16 tokens", Query{Term: words(16)}, true},
+		{"17 tokens", Query{Term: words(17)}, false},
+		{"fold expands past 128 runes", Query{Term: strings.Repeat("ß", 128)}, false},
+		{"fold expands ligatures", Query{Term: strings.Repeat("ﬃ", 50)}, false},
+		{"empty term", Query{Term: ""}, false},
+		{"whitespace term", Query{Term: " \t　 "}, false},
+		{"NUL", Query{Term: "sp\x00or"}, false},
+		{"bell", Query{Term: "sp\x07or"}, false},
+		{"DEL", Query{Term: "sp\x7for"}, false},
+		{"C1 control", Query{Term: "sp\u0090or"}, false},
+		{"tab and separators are whitespace", Query{Term: "spor\t\x1f"}, true},
+		{"invalid UTF-8", Query{Term: "sp\xffor"}, false},
+		{"phrase 2048 runes", Query{Term: "spor", Phrase: strings.Repeat("a", 2048)}, true},
+		{"phrase 2049 runes", Query{Term: "spor", Phrase: strings.Repeat("a", 2049)}, false},
+		{"phrase 4096 bytes", Query{Term: "spor", Phrase: strings.Repeat("ø", 2048)}, true},
+		{"phrase 4097 bytes", Query{Term: "spor", Phrase: strings.Repeat("ø", 2048) + "a"}, false},
+		{"phrase 256 tokens", Query{Term: "spor", Phrase: words(256)}, true},
+		{"phrase 257 tokens", Query{Term: "spor", Phrase: words(257)}, false},
+		{"phrase whitespace only", Query{Term: "spor", Phrase: "   "}, true},
+		{"phrase NUL", Query{Term: "spor", Phrase: "a\x00"}, false},
+		{"known sender", Query{Term: "spor", Sender: "passenger"}, true},
+		{"unknown sender", Query{Term: "spor", Sender: "pilot"}, false},
+		{"sender 65 bytes", Query{Term: "spor", Sender: strings.Repeat("p", 65)}, false},
+		{"non-ASCII sender", Query{Term: "spor", Sender: "pässenger"}, false},
+		{"unknown recipient", Query{Term: "spor", Recipient: "pilot"}, false},
+		{"known contexts", ctx("mode-rail", "mode-bus"), true},
+		{"8 distinct contexts", ctx("mode-rail", "mode-bus", "mode-water", "mode-tram", "mode-air", "format-netex", "format-siri", "format-gtfs"), true},
+		{"duplicate contexts", ctx("mode-rail", "mode-rail", "mode-rail", "mode-rail", "mode-rail", "mode-rail", "mode-rail", "mode-rail", "mode-rail"), true},
+		{"unknown context", ctx("mode-space"), false},
+		{"empty context", ctx(""), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := e.Lookup(tc.q)
+			switch {
+			case tc.ok && err != nil:
+				t.Fatal(err)
+			case !tc.ok && !errors.Is(err, ErrInvalidInput):
+				t.Fatalf("error = %v, want ErrInvalidInput", err)
+			}
+		})
+	}
+}
+
+func TestQueryContextLimit(t *testing.T) {
+	p := testPayload()
+	var cs arr
+	for _, id := range []string{"c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"} {
+		cs = append(cs, obj{"id": id})
+	}
+	p["contexts"] = cs
+	for _, c := range concepts(p) {
+		ls, _ := c.(obj)["labels"].(arr)
+		for _, l := range ls {
+			delete(l.(obj), "contexts")
+		}
+	}
+	e := mustLoad(t, p)
+	if _, err := e.Lookup(Query{Term: "stopp", Contexts: []string{"c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.Lookup(Query{Term: "stopp", Contexts: []string{"c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"}})
+	wantErr(t, err, ErrInvalidInput)
+}
+
+func TestUpperFirst(t *testing.T) {
+	for in, want := range map[string]string{"spor": "Spor", "øya": "Øya", "ßx": "SSx", "": "", "Quay": "Quay"} {
+		if got := upperFirst(in); got != want {
+			t.Errorf("upperFirst(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

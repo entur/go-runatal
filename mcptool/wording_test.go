@@ -1,0 +1,136 @@
+package mcptool
+
+import (
+	"encoding/json"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/google/jsonschema-go/jsonschema"
+
+	"github.com/entur/go-runatal"
+)
+
+// hostMarkers are what no text of this package may contain: a team slug (the package owner's among them), a chat
+// channel, or the module's own name. A host names its team, channel and products in its own text
+// (Options.Contact, mcpkit.HostPolicy.Wording).
+func hostMarkers() []string { return []string{"team-", ownerTeam, "#", "runatal"} }
+
+// internalFixtureIDs returns the perspective and context IDs of the internal fixture
+// (../testdata/internal/snapshot.json), and with concepts also its compound concept IDs: a one-word concept ID such
+// as "ticket" is an ordinary word.
+func internalFixtureIDs(t *testing.T, concepts bool) []string {
+	t.Helper()
+	raw, err := os.ReadFile("../testdata/internal/snapshot.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Perspectives, Contexts, Concepts []struct{ ID string }
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if len(fixture.Perspectives) == 0 || len(fixture.Contexts) == 0 || len(fixture.Concepts) == 0 {
+		t.Fatal("the internal fixture has no perspectives, contexts or concepts")
+	}
+	var ids []string
+	for _, r := range slices.Concat(fixture.Perspectives, fixture.Contexts) {
+		ids = append(ids, r.ID)
+	}
+	if concepts {
+		for _, c := range fixture.Concepts {
+			if strings.ContainsAny(c.ID, "-:") {
+				ids = append(ids, c.ID)
+			}
+		}
+	}
+	return ids
+}
+
+// checkPartnerText fails when a partner text contains a host marker, "internal" or, as a word, one of ids.
+func checkPartnerText(t *testing.T, texts map[string]string, ids []string) {
+	t.Helper()
+	markers := append(hostMarkers(), "internal")
+	for name, text := range texts {
+		lower := strings.ToLower(text)
+		for _, m := range markers {
+			if strings.Contains(lower, m) {
+				t.Errorf("partner %s names %q", name, m)
+			}
+		}
+		words := strings.FieldsFunc(lower, func(r rune) bool { return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') })
+		for _, id := range ids {
+			if slices.Contains(words, strings.ToLower(id)) {
+				t.Errorf("partner %s names the internal ID %q", name, id)
+			}
+		}
+	}
+}
+
+// TestWording checks the texts a client can see. Both short descriptions fit Microsoft 365. No text names a team,
+// channel or product of Entur's own: the host supplies those (Options.Contact, mcpkit.HostPolicy.Wording). Partner
+// text also names no perspective or context ID of an internal edition, because partner snapshots are curated
+// separately; the internal fixture's IDs stand for them.
+func TestWording(t *testing.T) {
+	for name, s := range map[string]string{"internal": internalShort, "partner": partnerShort} {
+		if n := utf8.RuneCountInString(s); n > 1_024 {
+			t.Errorf("%s short description has %d code points, the M365 limit is 1,024", name, n)
+		}
+	}
+	internal := map[string]string{"description": internalDescription, "short description": internalShort,
+		"fallback": wordingFor(runatal.InternalView, "").fallback}
+	for name, text := range internal {
+		lower := strings.ToLower(text)
+		for _, m := range hostMarkers() {
+			if strings.Contains(lower, m) {
+				t.Errorf("internal %s names %q", name, m)
+			}
+		}
+	}
+	checkPartnerText(t, map[string]string{"title": title, "description": partnerDescription, "short description": partnerShort,
+		"fallback": partnerFallback, "unavailable": unavailableText, "invalid input": invalidInputText,
+		"input schema": schemaText(t, jsonschema.For[input]), "output schema": schemaText(t, jsonschema.For[result])},
+		internalFixtureIDs(t, false))
+}
+
+// schemaText returns every description in the schema that infer builds, the way the kit infers the tool's schemas.
+func schemaText(t *testing.T, infer func(*jsonschema.ForOptions) (*jsonschema.Schema, error)) string {
+	t.Helper()
+	s, err := infer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tree any
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			if d, ok := v["description"].(string); ok {
+				b.WriteString(d + "\n")
+			}
+			for _, child := range v {
+				walk(child)
+			}
+		case []any:
+			for _, child := range v {
+				walk(child)
+			}
+		}
+	}
+	walk(tree)
+	if b.Len() < 100 {
+		t.Fatalf("schema has only %q as descriptions", b.String())
+	}
+	return b.String()
+}

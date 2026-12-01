@@ -1,0 +1,238 @@
+// Package mcptool ships Runatal's MCP tools as a go-mcpkit tool package.
+//
+// An internal host and a partner host each add it with one AddPackage call per endpoint. The host builds the store, keeps it
+// current with refresh.Store.Run, and owns everything around the call: admission, authorization, the event_id,
+// audit and metrics. This package never receives an endpoint, a builder, an identity, a token or host
+// configuration.
+//
+//	p, err := mcptool.Package(store, runatal.InternalView, mcptool.Options{OnMiss: logMiss, Contact: "team-x in #team-x-help"})
+//	if err != nil {
+//		return err
+//	}
+//	if err := ep.AddPackage(p, mcpkit.HostPolicy{Admit: admit, Authorize: authorize}); err != nil {
+//		return err
+//	}
+//
+// The package declares one read-only tool, [ToolName]. Its result is a projection of [runatal.Result]: every string
+// from the snapshot is normalised and bounded with go-mcpkit's retrieved package, lists are capped and report what
+// they left out, and the whole envelope stays within 48 KiB. A failure is a fixed literal that never renders an
+// error, a query or snapshot text.
+//
+// The same code serves both editions: the view chooses the wording, and a result from the other edition fails the
+// call instead of being shown. Partner wording names nothing internal.
+//
+// Like the root package, mcptool starts no goroutines, reads no environment and does no logging: a lookup that
+// finds no meaning is handed to [Options.OnMiss], and the host writes it.
+//
+// With [Options.SaveSuggestion] set, the package also declares the additive write [SuggestionToolName]
+// (doc/contract.adoc, "Word suggestions"):
+// it validates a proposed word, meaning or example against the installed snapshot with
+// [SuggestionPreparer.PrepareSuggestion] and hands the identity-free record to the host's sink. A host serves it
+// only on a protected endpoint with a write policy and with HostPolicy.AllowWrites, and builds a second package
+// without SaveSuggestion for its read-only endpoints:
+//
+//	p, err := mcptool.Package(store, runatal.InternalView, mcptool.Options{OnMiss: logMiss, SaveSuggestion: save})
+//	...
+//	err = ep.AddPackage(p, mcpkit.HostPolicy{Admit: admit, Authorize: authorize, AllowWrites: true})
+package mcptool
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/entur/go-mcpkit"
+	"github.com/entur/go-mcpkit/output"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/entur/go-runatal"
+)
+
+// Names a host can use in its admission and authorization policy.
+const (
+	// PackageName is the go-mcpkit package name.
+	PackageName = "runatal"
+	// ToolName is the read tool the package always declares.
+	ToolName = "suggest_word_meaning"
+	// SuggestionToolName is the write tool the package declares when Options.SaveSuggestion is set.
+	SuggestionToolName = "add_word_suggestion"
+)
+
+// Owner of the package, as the host's admission sees it. It is never shown to a client.
+const (
+	ownerTeam    = "team-ki-effekt"
+	ownerContact = "https://github.com/entur/go-runatal/issues"
+)
+
+// maxContactBytes bounds Options.Contact.
+const maxContactBytes = 128
+
+// Lookuper answers a lookup from the installed snapshot. *refresh.Store and *runatal.Engine satisfy it.
+type Lookuper interface {
+	Lookup(q runatal.Query) (runatal.Result, error)
+}
+
+// Options configures Package. The zero value is valid.
+type Options struct {
+	// OnMiss receives the record of every lookup that finds no meaning, built with runatal.NewMiss
+	// (doc/contract.adoc, "Missing words"). The host writes it as one runatal_miss log event and may add its own
+	// service name and, on a partner host, the partner organisation, which it can take from ctx. The record never
+	// holds the phrase. OnMiss runs synchronously on the call's goroutine before the result is returned, so it must
+	// not block; a panic fails the call with the fallback text. Nil drops misses.
+	OnMiss func(ctx context.Context, m runatal.Miss)
+	// SaveSuggestion, when set, adds the write tool add_word_suggestion, and the store must then implement
+	// SuggestionPreparer. It receives every prepared suggestion of the view's edition and returns nil only when the
+	// suggestion is durably accepted or an identical one (same edition and ID) is already retained; it keeps the
+	// first accepted record. It returns ErrSuggestionNotSaved, or an error wrapping it, only when this attempt was
+	// refused before anything new was committed; any other error means the outcome is unknown. The error is never
+	// shown or passed on: the tool answers with a fixed text. It runs on the call's goroutine and must honour ctx.
+	// The record holds no identity, and the host adds none beside it (doc/contract.adoc, "The sink").
+	SaveSuggestion func(ctx context.Context, s runatal.Suggestion) error
+	// Contact is whom internal users contact when a tool keeps failing, for example a team and its chat channel. The
+	// internal fallback texts end with "contact <Contact>."; empty names the team that runs the service. It is at
+	// most 128 bytes of printable UTF-8 text without leading or trailing space. The partner view refuses it: partner
+	// wording names no one internal.
+	Contact string
+}
+
+// SuggestionPreparer validates and canonicalises a word suggestion against the installed snapshot.
+// *refresh.Store and *runatal.Engine satisfy it.
+type SuggestionPreparer interface {
+	PrepareSuggestion(in runatal.SuggestionInput, at time.Time) (runatal.Suggestion, error)
+}
+
+// ErrSuggestionNotSaved is what SaveSuggestion returns, or wraps, when it refused this attempt before anything new
+// was committed: a policy or quota refusal, a proven abort, or an ID whose stored content differs.
+var ErrSuggestionNotSaved = errors.New("mcptool: suggestion not saved")
+
+// errWrongEdition reports a result from another edition than the view's: the host wired a store for the other
+// view. The call fails with the fallback text and nothing from the result is shown.
+var errWrongEdition = errors.New("mcptool: the store answered from another edition than the view")
+
+// Package returns the tool package for one view: [runatal.InternalView] for the internal host, [runatal.PartnerView]
+// for the partner host, with a store built for the same view. It returns an error wrapping [runatal.ErrInvalidView]
+// for the zero or an unknown view, and an error for a nil store, a typed nil such as a nil *refresh.Store included,
+// and for an invalid opts.Contact or one given with the partner view. With opts.SaveSuggestion set, it also returns
+// an error when the store does not implement [SuggestionPreparer].
+// Package registers nothing; the host passes the result to AddPackage once per endpoint.
+func Package(store Lookuper, view runatal.View, opts Options) (mcpkit.Package, error) {
+	edition, err := view.Edition()
+	if err != nil {
+		return mcpkit.Package{}, err
+	}
+	if isNil(store) {
+		return mcpkit.Package{}, errors.New("mcptool: nil Lookuper")
+	}
+	if err := checkContact(view, opts.Contact); err != nil {
+		return mcpkit.Package{}, err
+	}
+	w := wordingFor(view, opts.Contact)
+	t := &tool{store: store, edition: edition, onMiss: opts.OnMiss}
+	tools := []mcpkit.Tool{readTool(t, w)}
+	if opts.SaveSuggestion != nil {
+		prep, ok := store.(SuggestionPreparer)
+		if !ok {
+			return mcpkit.Package{}, errors.New("mcptool: SaveSuggestion needs a store that implements SuggestionPreparer")
+		}
+		s := &suggester{store: prep, edition: edition, save: opts.SaveSuggestion}
+		tools = append(tools, suggestionTool(s, suggestionWordingFor(view, opts.Contact)))
+	}
+	return mcpkit.Package{
+		Name:  PackageName,
+		Owner: mcpkit.Owner{Team: ownerTeam, Contact: ownerContact},
+		Tools: tools,
+	}, nil
+}
+
+// readTool declares suggest_word_meaning.
+func readTool(t *tool, w wording) mcpkit.Tool {
+	return mcpkit.Read(mcpkit.ReadTool[input, result]{
+		Tool: &mcp.Tool{
+			Name:        ToolName,
+			Title:       title,
+			Description: w.description,
+			// Read-only, as the kit also sets: the tool submits nothing, whatever "suggest" may sound like. Closed-world:
+			// it answers from the installed snapshot and reaches nothing else.
+			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)},
+		},
+		Output: output.Policy{MaxEnvelopeBytes: maxEnvelopeBytes, MaxStringBytes: maxStringBytes},
+		Failures: mcpkit.Failures{
+			Fallback: w.fallback,
+			Ordered: []mcpkit.Summary{
+				{Class: runatal.ErrUnavailable, Text: unavailableText},
+				{Class: runatal.ErrInvalidInput, Text: invalidInputText},
+				{Class: output.ErrInvalidArgument, Text: invalidInputText},
+			},
+		},
+		Handle: t.lookup,
+	}).WithShortDescription(w.short)
+}
+
+// checkContact validates Options.Contact for the view.
+func checkContact(view runatal.View, contact string) error {
+	switch {
+	case contact == "":
+		return nil
+	case view == runatal.PartnerView:
+		return errors.New("mcptool: Contact is for the internal view only")
+	case len(contact) > maxContactBytes || !utf8.ValidString(contact) || strings.TrimSpace(contact) != contact:
+		return errors.New("mcptool: invalid Contact")
+	}
+	for _, r := range contact {
+		if !unicode.IsPrint(r) {
+			return errors.New("mcptool: invalid Contact")
+		}
+	}
+	return nil
+}
+
+// isNil reports whether store is nil or holds a nil pointer, map, slice, func, channel or interface: a typed nil
+// passes an interface comparison with nil and would only fail on the first call.
+func isNil(store Lookuper) bool {
+	if store == nil {
+		return true
+	}
+	switch v := reflect.ValueOf(store); v.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan, reflect.Interface:
+		return v.IsNil()
+	}
+	return false
+}
+
+// tool is the handler's state, fixed when the package is built.
+type tool struct {
+	store   Lookuper
+	edition runatal.Edition
+	onMiss  func(context.Context, runatal.Miss)
+}
+
+// input is the tool's arguments. The kit infers the input schema from it and refuses unknown properties; the
+// engine enforces the limits and that every ID is known.
+type input struct {
+	Term      string   `json:"term" jsonschema:"The word or abbreviation to look up, as written: at most 128 characters and 16 words."`
+	Phrase    string   `json:"phrase,omitempty" jsonschema:"Optional. The sentence the term appeared in, at most 2,048 characters. It is used for ranking only and is never recorded."`
+	Sender    string   `json:"sender,omitempty" jsonschema:"Optional. Perspective ID of whoever wrote the term. Empty gives neutral scoring."`
+	Recipient string   `json:"recipient,omitempty" jsonschema:"Optional. Perspective ID of whoever the answer is for. Empty means the sender's."`
+	Contexts  []string `json:"contexts,omitempty" jsonschema:"Optional. At most 8 context IDs, such as a transport mode or a data format."`
+}
+
+func (t *tool) lookup(ctx context.Context, _ *mcp.CallToolRequest, in input) (result, error) {
+	q := runatal.Query{Term: in.Term, Phrase: in.Phrase, Sender: in.Sender, Recipient: in.Recipient, Contexts: in.Contexts}
+	res, err := t.store.Lookup(q)
+	if err != nil {
+		return result{}, err
+	}
+	if res.Snapshot.Edition != t.edition {
+		return result{}, errWrongEdition
+	}
+	if t.onMiss != nil {
+		if m, ok := runatal.NewMiss(q, res, time.Now()); ok {
+			t.onMiss(ctx, m)
+		}
+	}
+	return project(res)
+}

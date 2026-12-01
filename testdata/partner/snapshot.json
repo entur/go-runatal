@@ -1,0 +1,490 @@
+{
+  "concepts": [
+    {
+      "anchors": [
+        {
+          "kind": "exact",
+          "sourceIDs": [
+            "entur-partner-docs"
+          ],
+          "standardID": "std-quay"
+        }
+      ],
+      "definitions": [
+        {
+          "language": "nb",
+          "sourceIDs": [
+            "transmodel"
+          ],
+          "text": "Et avgrenset sted der passasjerer går på eller av."
+        }
+      ],
+      "id": "quay",
+      "labels": [
+        {
+          "contexts": [
+            "mode-rail"
+          ],
+          "examples": [
+            {
+              "id": "quay-spor-x1",
+              "sourceIDs": [
+                "entur-examples"
+              ],
+              "text": "toget går fra spor 3"
+            }
+          ],
+          "form": "spor",
+          "id": "quay-spor",
+          "kind": "alternative",
+          "language": "nb",
+          "perspectives": [
+            "passenger"
+          ],
+          "sourceIDs": [
+            "entur-partner-docs"
+          ],
+          "status": "preferred"
+        },
+        {
+          "contexts": [
+            "mode-water"
+          ],
+          "form": "kai",
+          "id": "quay-kai",
+          "kind": "alternative",
+          "language": "nb",
+          "perspectives": [
+            "passenger"
+          ],
+          "sourceIDs": [
+            "entur-partner-docs"
+          ],
+          "status": "preferred"
+        },
+        {
+          "form": "stopp",
+          "id": "quay-stopp",
+          "kind": "alternative",
+          "language": "nb",
+          "sourceIDs": [
+            "entur-glossary"
+          ]
+        }
+      ],
+      "preferredLabels": [
+        {
+          "form": "plattform",
+          "id": "quay-nb",
+          "language": "nb",
+          "sourceIDs": [
+            "entur-glossary"
+          ]
+        },
+        {
+          "form": "platform",
+          "id": "quay-en",
+          "language": "en",
+          "sourceIDs": [
+            "entur-partner-docs"
+          ]
+        }
+      ],
+      "relations": [
+        {
+          "kind": "broader",
+          "sourceIDs": [
+            "transmodel"
+          ],
+          "targetID": "stop-place"
+        }
+      ],
+      "renderingMode": "preferredTerm",
+      "scheme": "pt",
+      "scopeNotes": [
+        {
+          "language": "nb",
+          "sourceIDs": [
+            "entur-partner-docs"
+          ],
+          "text": "Brukes om plattform, spor og kai."
+        }
+      ],
+      "sourceIDs": [
+        "netex",
+        "entur-partner-docs"
+      ]
+    },
+    {
+      "anchors": [
+        {
+          "kind": "exact",
+          "sourceIDs": [
+            "entur-partner-docs"
+          ],
+          "standardID": "std-stopplace"
+        }
+      ],
+      "id": "stop-place",
+      "labels": [
+        {
+          "examples": [
+            {
+              "id": "sp-holdeplass-x1",
+              "sourceIDs": [
+                "entur-examples"
+              ],
+              "text": "bussen venter ved holdeplassen"
+            }
+          ],
+          "form": "holdeplass",
+          "id": "sp-holdeplass",
+          "kind": "alternative",
+          "language": "nb",
+          "sourceIDs": [
+            "entur-glossary"
+          ]
+        },
+        {
+          "form": "stopp",
+          "id": "sp-stopp",
+          "kind": "alternative",
+          "language": "nb",
+          "perspectives": [
+            "passenger"
+          ],
+          "sourceIDs": [
+            "entur-partner-docs"
+          ]
+        }
+      ],
+      "preferredLabels": [
+        {
+          "form": "stoppested",
+          "id": "sp-nb",
+          "language": "nb",
+          "sourceIDs": [
+            "entur-glossary"
+          ]
+        }
+      ],
+      "renderingMode": "preferredTerm",
+      "scheme": "pt",
+      "sourceIDs": [
+        "netex"
+      ]
+    },
+    {
+      "anchors": [
+        {
+          "kind": "exact",
+          "sourceIDs": [
+            "entur-partner-docs"
+          ],
+          "standardID": "std-line"
+        }
+      ],
+      "definitions": [
+        {
+          "language": "nb",
+          "sourceIDs": [
+            "transmodel"
+          ],
+          "text": "En gruppe ruter som markedsføres under ett nummer."
+        }
+      ],
+      "id": "line",
+      "labels": [
+        {
+          "form": "rute",
+          "id": "line-rute",
+          "kind": "alternative",
+          "language": "nb",
+          "perspectives": [
+            "passenger"
+          ],
+          "sourceIDs": [
+            "entur-partner-docs"
+          ]
+        }
+      ],
+      "preferredLabels": [
+        {
+          "form": "linje",
+          "id": "line-nb",
+          "language": "nb",
+          "sourceIDs": [
+            "entur-glossary"
+          ]
+        }
+      ],
+      "renderingMode": "preferredTerm",
+      "scheme": "pt",
+      "sourceIDs": [
+        "transmodel"
+      ]
+    },
+    {
+      "anchors": [
+        {
+          "kind": "exact",
+          "sourceIDs": [
+            "entur-partner-docs"
+          ],
+          "standardID": "std-sj"
+        }
+      ],
+      "id": "service-journey",
+      "labels": [
+        {
+          "form": "rute",
+          "id": "sj-rute",
+          "kind": "alternative",
+          "language": "nb",
+          "sourceIDs": [
+            "entur-partner-docs"
+          ]
+        },
+        {
+          "form": "tur",
+          "id": "sj-tur",
+          "kind": "alternative",
+          "language": "nb",
+          "sourceIDs": [
+            "entur-partner-docs"
+          ]
+        }
+      ],
+      "preferredLabels": [
+        {
+          "form": "avgang",
+          "id": "sj-nb",
+          "language": "nb",
+          "sourceIDs": [
+            "entur-glossary"
+          ]
+        }
+      ],
+      "renderingMode": "standardTerm",
+      "scheme": "pt",
+      "sourceIDs": [
+        "transmodel"
+      ]
+    },
+    {
+      "anchors": [
+        {
+          "kind": "close",
+          "sourceIDs": [
+            "entur-partner-docs"
+          ],
+          "standardID": "std-tariffzone"
+        }
+      ],
+      "id": "tariff-zone",
+      "labels": [
+        {
+          "form": "takstsone",
+          "id": "zone-takstsone",
+          "kind": "alternative",
+          "language": "nb",
+          "sourceIDs": [
+            "entur-glossary"
+          ]
+        },
+        {
+          "form": "tarifsone",
+          "id": "zone-tarifsone",
+          "kind": "hidden",
+          "language": "nb",
+          "sourceIDs": [
+            "entur-partner-docs"
+          ]
+        }
+      ],
+      "preferredLabels": [
+        {
+          "form": "sone",
+          "id": "zone-nb",
+          "language": "nb",
+          "sourceIDs": [
+            "entur-glossary"
+          ]
+        }
+      ],
+      "renderingMode": "preferredTerm",
+      "scheme": "sales",
+      "scopeNotes": [
+        {
+          "sourceIDs": [
+            "entur-partner-docs"
+          ],
+          "text": "Gjelder billettpris, ikke geografi alene."
+        }
+      ],
+      "sourceIDs": [
+        "entur-partner-docs"
+      ]
+    }
+  ],
+  "contexts": [
+    {
+      "id": "mode-rail"
+    },
+    {
+      "description": "Båt og ferje.",
+      "id": "mode-water",
+      "sourceIDs": [
+        "entur-glossary"
+      ]
+    }
+  ],
+  "edition": "partner",
+  "normalizationVersion": "nfc-casefold-v1",
+  "perspectives": [
+    {
+      "addressWith": "preferredTerm",
+      "id": "passenger"
+    },
+    {
+      "addressWith": "standardTerm",
+      "description": "Utviklere som bruker Enturs API-er.",
+      "id": "developer",
+      "sourceIDs": [
+        "entur-partner-docs"
+      ],
+      "standardVocabulary": true
+    },
+    {
+      "addressWith": "preferredTerm",
+      "id": "operator"
+    }
+  ],
+  "publishedAt": "2026-11-30T12:00:00Z",
+  "requiredCapabilities": [],
+  "rulesVersion": "prototype-v1",
+  "schemaMajor": 1,
+  "schemaMinor": 0,
+  "schemes": [
+    {
+      "description": "Kollektivtransport.",
+      "id": "pt",
+      "sourceIDs": [
+        "transmodel"
+      ]
+    },
+    {
+      "id": "sales"
+    }
+  ],
+  "sequence": 3,
+  "sources": [
+    {
+      "audience": "open",
+      "classification": "open",
+      "id": "netex",
+      "title": "NeTEx (CEN/TS 16614)",
+      "uri": "https://netex-cen.eu/"
+    },
+    {
+      "audience": "open",
+      "id": "transmodel",
+      "title": "Transmodel (EN 12896)",
+      "uri": "https://transmodel-cen.eu/"
+    },
+    {
+      "audience": "partner",
+      "id": "entur-partner-docs",
+      "title": "Entur partnerdokumentasjon",
+      "uri": "https://developer.entur.org/"
+    },
+    {
+      "audience": "partner",
+      "classification": "open",
+      "id": "entur-glossary",
+      "title": "Entur ordliste"
+    },
+    {
+      "audience": "partner",
+      "id": "entur-examples",
+      "title": "Entur eksempler"
+    },
+    {
+      "audience": "partner",
+      "id": "entur-usage",
+      "title": "Partnerbruk, aggregert"
+    }
+  ],
+  "standards": [
+    {
+      "definition": "A place where passengers board or alight.",
+      "english": "quay",
+      "id": "std-quay",
+      "iri": "https://netex-cen.eu/ontology#Quay",
+      "name": "Quay",
+      "sourceIDs": [
+        "netex"
+      ],
+      "standard": "NeTEx"
+    },
+    {
+      "english": "stop place",
+      "id": "std-stopplace",
+      "iri": "https://netex-cen.eu/ontology#StopPlace",
+      "name": "StopPlace",
+      "sourceIDs": [
+        "netex"
+      ],
+      "standard": "NeTEx"
+    },
+    {
+      "english": "line",
+      "id": "std-line",
+      "iri": "https://netex-cen.eu/ontology#Line",
+      "name": "Line",
+      "sourceIDs": [
+        "netex"
+      ],
+      "standard": "NeTEx"
+    },
+    {
+      "english": "service journey",
+      "id": "std-sj",
+      "iri": "https://netex-cen.eu/ontology#ServiceJourney",
+      "name": "ServiceJourney",
+      "sourceIDs": [
+        "netex"
+      ],
+      "standard": "NeTEx"
+    },
+    {
+      "english": "tariff zone",
+      "id": "std-tariffzone",
+      "iri": "https://netex-cen.eu/ontology#TariffZone",
+      "name": "TariffZone",
+      "sourceIDs": [
+        "netex",
+        "transmodel"
+      ],
+      "standard": "NeTEx"
+    }
+  ],
+  "weightPolicyVersion": "tiebreak-v1",
+  "weights": [
+    {
+      "asOf": "2026-11-29T00:00:00Z",
+      "entryID": "sj-rute",
+      "observed": 600,
+      "sourceIDs": [
+        "entur-usage"
+      ]
+    },
+    {
+      "asOf": "2026-11-29T00:00:00Z",
+      "entryID": "line-rute",
+      "sourceIDs": [
+        "entur-usage"
+      ]
+    }
+  ]
+}

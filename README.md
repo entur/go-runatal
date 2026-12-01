@@ -1,0 +1,77 @@
+# go-runatal
+
+The lookup engine behind Runatal, Entur's weighted terminology guide (public transport, products, sales and settlement), and its MCP tools as a [go-mcpkit](https://github.com/entur/go-mcpkit) tool package (`mcptool`).
+
+Runatal never gives a definitive answer. A lookup returns the most likely meanings of a word with their rule score, weights, categorical confidence, reasons and sources, rendered for the person asking ("Linje (rute)" for customer service, "Line (route)" for a developer). The agent asking decides from the conversation.
+
+**Status:** v0.x. The API may still change before 1.0.
+
+```sh
+go get github.com/entur/go-runatal # Go 1.27.4 or later
+```
+
+| Package | What it does |
+|---|---|
+| `github.com/entur/go-runatal` (`runatal`) | Loads and validates a published snapshot (`Load`, `DecodeManifest`) into an immutable `Engine` and answers `Lookup`. Builds miss records (`NewMiss`) and word suggestions (`PrepareSuggestion`). |
+| `github.com/entur/go-runatal/refresh` | `Store` keeps an engine current from a host-supplied `Source`: it polls, validates, swaps atomically and keeps the last good engine on failure. |
+| `github.com/entur/go-runatal/mcptool` | The MCP tools as a [go-mcpkit](https://github.com/entur/go-mcpkit) tool package: `suggest_word_meaning` (read) and, when the host enables it, `add_word_suggestion` (additive write). |
+
+The root and `refresh` packages depend only on `golang.org/x/text`; no cloud, database, MCP or logging SDK. They start no goroutines, read no environment and do no logging. The data is not in this repository: snapshots are published separately, and a host reads them through its own authenticated client.
+
+The normative description is [doc/contract.adoc](doc/contract.adoc): the snapshot schema 1.0, the engine and text rules, views and the partner edition, refresh, missing words, word suggestions and the MCP tools.
+
+## Editions and views
+
+An engine serves exactly one view, each from its own separately published edition:
+
+- `runatal.InternalView` serves Entur employees from the internal edition.
+- `runatal.PartnerView` serves partners from the partner edition. `Load` checks the whole partner payload before it indexes anything: every fact must carry its own sources, all permitted for partners (audience exactly `open` or `partner`, classification absent or exactly `open`). One fact without permitted provenance rejects the whole snapshot (`runatal.ErrPartnerProvenance`), and a store keeps its previous engine.
+
+Load errors name a field path and a fixed reason, never a value from the payload.
+
+## Use it in a host
+
+1. Write a `refresh.Source` that reads the edition's manifest (`runatal.ManifestKey`, a bounded read, `runatal.DecodeManifest`) and opens the payload it names (`runatal.SnapshotKey`), with the context `Fetch` gets. Answer `Unchanged: true` with the manifest when it is the installed one. The store validates everything the source returns.
+2. Create the store at startup and run `Run` for as long as the server lives. It fetches at once, then every 5 minutes (±10 %) and every minute after a failure, with a 10-second timeout per fetch.
+3. Add the tool package at once. Before the first snapshot is installed, `Lookup` returns `runatal.ErrUnavailable` and the tool answers "temporarily unavailable"; the rest of the server works as before.
+4. Log and export `refresh.Status` from `OnStatus`. A snapshot older than 24 hours is marked `Stale` and still served. Status and errors carry a fixed category only, never words, excerpts or source metadata.
+
+```go
+store, err := refresh.NewStore(source, refresh.Config{
+	View:     runatal.InternalView,
+	OnStatus: func(st refresh.Status) { /* log st.LastError, st.Current.Sequence, st.Stale */ },
+})
+if err != nil {
+	return err
+}
+go func() { _ = store.Run(ctx) }() // ctx lives as long as the server
+
+p, err := mcptool.Package(store, runatal.InternalView, mcptool.Options{
+	OnMiss:  func(ctx context.Context, m runatal.Miss) { /* write m as one runatal_miss log event */ },
+	Contact: "team-x in #team-x-help", // completes the internal fallback text
+})
+if err != nil {
+	return err
+}
+if err := ep.AddPackage(p, mcpkit.HostPolicy{Admit: admit, Authorize: authorize}); err != nil {
+	return err
+}
+```
+
+A partner host uses `runatal.PartnerView` and a source for the partner edition. Partner wording names no internal ID, team or channel, and `Options.Contact` is refused for the partner view. A result from the other edition is never shown: the call fails with the fallback text.
+
+## The tools
+
+`suggest_word_meaning` ("Suggest what a word means") returns the candidates and alternatives of a lookup as data under go-mcpkit's `untrusted_data`. Snapshot text is normalised and bounded, every list is capped and says how much it left out, and the whole envelope stays within 48 KiB. Failures are fixed texts: temporarily unavailable, invalid input (with what is valid), or a fallback. A host can name its own curated terminology in its own wording through `mcpkit.HostPolicy.Wording`.
+
+A lookup that finds nothing returns `Missing: true`. The tool builds the record with `runatal.NewMiss` and hands it to `Options.OnMiss` with the call's context. The record never holds the phrase the word appeared in and no user identity.
+
+With `Options.SaveSuggestion`, the package also declares `add_word_suggestion` ("Submit a word suggestion for review"): a new word with its meaning, another meaning of a known word, or an example. It validates the proposal against the installed snapshot and hands the identity-free `runatal.Suggestion` to the host's sink; nothing is published and no weight changes. Serve it only on a `Protected` endpoint with a `mcpkit.WritePolicy` and `HostPolicy{AllowWrites: true}`, and build a second package without `SaveSuggestion` for read-only endpoints. The contract lists what a host must have in place first: authorization, quotas, approval of the exact text, no identity stored with the record, retention and deletion, and one sink per edition.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md). Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+[EUPL-1.2](LICENSE.txt).

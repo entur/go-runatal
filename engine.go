@@ -1,0 +1,232 @@
+package runatal
+
+import (
+	"slices"
+	"time"
+)
+
+// Engine answers lookups from one validated snapshot. It is immutable after Load and safe for concurrent use.
+type Engine struct {
+	meta Metadata
+
+	sources        []Source
+	perspectives   map[string]int // perspective ID -> index
+	perspectiveIDs []string       // index -> perspective ID
+	standardTerm   []bool         // per perspective: addressWith standardTerm
+	contexts       map[string]int // context ID -> index
+	concepts       []concept
+	conceptIdx     map[string]int // concept ID -> concepts index, the complete set
+	entries        []entry
+	words          map[string][]int // normalised lookup form -> entry indexes in insertion order
+	vocab          vocabulary
+}
+
+// concept is a validated concept with what rendering needs.
+type concept struct {
+	id           string
+	scheme       int
+	referent     string // "anchor <standardID>" for the first exact anchor, else "concept <id>"
+	standardMode bool   // renderingMode standardTerm
+	prefNb       string // the Bokmål preferred label, if any
+	prefFallback string // the Bokmål preferred label, else the first preferred label
+	// The effective sources of prefNb and prefFallback, emitted whenever their text is rendered.
+	prefNbSources, prefFallbackSources []int
+	labels                             []renderLabel
+	standard                           *standardName // display from the first strong anchor, if any
+	definition                         note          // Bokmål definition
+	scope                              note          // first scope note in Bokmål or without a language
+	sources                            []int         // the concept's own (required) sources
+}
+
+// renderLabel is an alternative or hidden label as the recipient-specific preferred form selection reads it.
+type renderLabel struct {
+	form      string
+	language  string // "" when absent
+	hidden    bool
+	preferred bool // curated status "preferred"
+	by        []int
+	ctx       []int
+	sources   []int
+}
+
+// standardName is the standard display of a concept: its first strong anchor's standard name. Its dependencies
+// are the anchor association and the standard content, kept as two shared sets.
+type standardName struct {
+	name        string
+	association []int
+	content     []int
+}
+
+type note struct {
+	text    string
+	sources []int
+}
+
+// entry is one lookup entry: a preferred label, an alternative or hidden label, or a derived standard name.
+type entry struct {
+	id        string
+	concept   int
+	form      string // display form as stored
+	hidden    bool
+	status    ruleStatus
+	by        []int // sorted perspective indexes
+	ctx       []int // sorted context indexes
+	examples  []exampleShape
+	observed  int
+	editorial int
+	// Dependencies, as shared interned sets (see builder.intern); lookups union them per candidate. sources is the
+	// entry's effective set: the label's own or inherited sources, or for a derived entry the anchor association's.
+	sources         []int
+	standardSources []int // a derived entry's standard content
+	weightSources   []int // a nonzero weight's own sources
+}
+
+// exampleShape is a stored example prepared for the example cue: whether it has a number-shaped token, and its
+// distinct non-number tokens longer than overlapMinRunes runes that are not stopwords.
+type exampleShape struct {
+	hasNumber bool
+	words     []string
+	sources   []int // the example's effective sources
+}
+
+// LoadOptions configures Load.
+type LoadOptions struct {
+	// View is required. The zero value is invalid. PartnerView loads only a partner edition and applies the partner
+	// rules before indexing.
+	View View
+}
+
+// Metadata identifies the loaded snapshot.
+type Metadata struct {
+	View                 View      `json:"-"`
+	Edition              Edition   `json:"edition"`
+	SchemaMajor          int       `json:"schemaMajor"`
+	SchemaMinor          int       `json:"schemaMinor"`
+	Sequence             int64     `json:"sequence"`
+	PublishedAt          time.Time `json:"publishedAt"`
+	Object               string    `json:"object"`
+	Bytes                int64     `json:"bytes"`
+	SHA256               string    `json:"sha256"`
+	RulesVersion         string    `json:"rulesVersion"`
+	NormalizationVersion string    `json:"normalizationVersion"`
+	WeightPolicyVersion  string    `json:"weightPolicyVersion"`
+	Concepts             int       `json:"concepts"`
+	LookupEntries        int       `json:"lookupEntries"`
+	Sources              int       `json:"sources"`
+}
+
+// Metadata returns the snapshot's identity and counts.
+func (e *Engine) Metadata() Metadata { return e.meta }
+
+// Query is one lookup. Term is required; everything else is optional.
+type Query struct {
+	// Term is the word or phrase to look up: at most 256 UTF-8 bytes, 128 runes and 16 tokens.
+	Term string `json:"term"`
+	// Phrase is the sentence the term appeared in, used for cues: at most 4,096 bytes, 2,048 runes, 256 tokens.
+	Phrase string `json:"phrase,omitempty"`
+	// Sender is the perspective of the person who wrote the term. Empty gives neutral scoring.
+	Sender string `json:"sender,omitempty"`
+	// Recipient is the perspective the answer is rendered for. Empty falls back to Sender.
+	Recipient string `json:"recipient,omitempty"`
+	// Contexts are at most 8 distinct known context IDs (such as a transport mode or data format).
+	Contexts []string `json:"contexts,omitempty"`
+}
+
+// Result is the outcome of a lookup. It never states a definitive meaning: Candidates is the plausible shortlist,
+// best first, and Alternatives holds every other matched referent. A valid term with no match gives empty lists
+// and Ambiguous false, with Missing true.
+type Result struct {
+	// NormalizedTerm is the term in lookup key form (NFC, case-folded, whitespace collapsed). Hosts use it to
+	// group misses: «Ruta» and « ruta » give the same key.
+	NormalizedTerm string `json:"normalizedTerm"`
+	// Missing is true when no form of the term is in the loaded vocabulary: the term is a candidate for the
+	// dictionary. Hosts record it with NewMiss.
+	Missing      bool        `json:"missing"`
+	MatchedForm  string      `json:"matchedForm"`
+	Ambiguous    bool        `json:"ambiguous"`
+	Candidates   []Candidate `json:"candidates"`
+	Alternatives []Candidate `json:"alternatives"`
+	Snapshot     Metadata    `json:"snapshot"`
+}
+
+// Candidate is one suggested meaning.
+type Candidate struct {
+	ConceptID      string     `json:"conceptID"`
+	PreferredLabel string     `json:"preferredLabel"` // the recipient- and context-specific preferred form
+	Text           string     `json:"text"`           // the rendered answer, e.g. "Linje (rute)"
+	StandardName   string     `json:"standardName,omitempty"`
+	Definition     string     `json:"definition,omitempty"`
+	Scope          string     `json:"scope,omitempty"`
+	RuleScore      int        `json:"ruleScore"`
+	Observed       int        `json:"observed"`
+	Editorial      int        `json:"editorial"`
+	RankMillis     int        `json:"rankMillis"`
+	Reasons        []Reason   `json:"reasons"`
+	Confidence     Confidence `json:"confidence"`
+	Sources        []Source   `json:"sources"`
+}
+
+// ReasonCode names one contribution to a rule score.
+type ReasonCode string
+
+// Reason codes (prototype-v1 rules).
+const (
+	ReasonStatus          ReasonCode = "status"           // base score of the entry's status (Value names it)
+	ReasonSender          ReasonCode = "sender"           // the sender uses this word (Value is the sender)
+	ReasonContextMatch    ReasonCode = "context-match"    // the word's context matches a query context
+	ReasonContextMismatch ReasonCode = "context-mismatch" // the word belongs to other contexts than the query's
+	ReasonExampleCue      ReasonCode = "example-cue"      // a stored example resembles the phrase
+	ReasonSameDomain      ReasonCode = "same-domain"      // the phrase has other words from the same scheme
+)
+
+// Reason is one contribution to a candidate's rule score.
+type Reason struct {
+	Code   ReasonCode `json:"code"`
+	Value  string     `json:"value,omitempty"`
+	Points int        `json:"points"`
+}
+
+// ConfidenceLevel is a categorical, heuristic confidence. It is not a probability.
+type ConfidenceLevel string
+
+// Confidence levels.
+const (
+	ConfidenceLow    ConfidenceLevel = "low"
+	ConfidenceMedium ConfidenceLevel = "medium"
+	ConfidenceHigh   ConfidenceLevel = "high"
+)
+
+// ConfidenceBasis says why a candidate has its confidence level.
+type ConfidenceBasis string
+
+// Confidence bases.
+const (
+	BasisAmbiguous     ConfidenceBasis = "ambiguous"          // several referents within the rule gap: low
+	BasisSoleReferent  ConfidenceBasis = "sole-referent"      // the only known referent: medium
+	BasisMarginWithCue ConfidenceBasis = "margin-with-cue"    // clear rule lead supported by an example or context: high
+	BasisMarginNoCue   ConfidenceBasis = "margin-without-cue" // clear rule lead without such a cue: medium
+	BasisAlternative   ConfidenceBasis = "alternative"        // outside the shortlist: low
+)
+
+// Confidence is a candidate's categorical confidence with its basis and rule margin: the candidate's rule score
+// minus the best rule score of the other matched referents (0 when there are none).
+type Confidence struct {
+	Level      ConfidenceLevel `json:"level"`
+	Basis      ConfidenceBasis `json:"basis"`
+	RuleMargin int             `json:"ruleMargin"`
+}
+
+// Source is a catalog source a candidate depends on.
+type Source struct {
+	ID             string `json:"id"`
+	Title          string `json:"title"`
+	URI            string `json:"uri,omitempty"`
+	Audience       string `json:"audience,omitempty"`
+	Classification string `json:"classification,omitempty"`
+}
+
+// contains reports whether a sorted index list holds i.
+func contains(sorted []int, i int) bool {
+	_, ok := slices.BinarySearch(sorted, i)
+	return ok
+}
