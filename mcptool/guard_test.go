@@ -21,6 +21,7 @@ var allowedImports = []string{
 	"encoding/json",
 	"errors",
 	"reflect",
+	"slices",
 	"strings",
 	"time",
 	"unicode",

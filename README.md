@@ -62,11 +62,47 @@ A partner host uses `runatal.PartnerView` and a source for the partner edition. 
 
 ## The tools
 
-`suggest_word_meaning` ("Suggest what a word means") returns the candidates and alternatives of a lookup as data under go-mcpkit's `untrusted_data`. Snapshot text is normalised and bounded, every list is capped and says how much it left out, and the whole envelope stays within 48 KiB. Failures are fixed texts: temporarily unavailable, invalid input (with what is valid), or a fallback. A host can name its own curated terminology in its own wording through `mcpkit.HostPolicy.Wording`, but only with a go-mcpkit release that has host wording: v0.4.0, the version `go.mod` requires, does not.
+`suggest_word_meaning` ("Suggest what a word means") returns the candidates and alternatives of a lookup as data under go-mcpkit's `untrusted_data`. Snapshot text is normalised and bounded, every list is capped and says how much it left out, and the whole envelope stays within 48 KiB. Failures are fixed texts: temporarily unavailable, invalid input (with what is valid), or a fallback. A host can name its own curated terminology in its own wording through `mcpkit.HostPolicy.Wording`.
 
 A lookup that finds nothing returns `Missing: true`. The tool builds the record with `runatal.NewMiss` and hands it to `Options.OnMiss` with the call's context. The record never holds the phrase the word appeared in and no user identity.
 
-With `Options.SaveSuggestion`, the package also declares `add_word_suggestion` ("Submit a word suggestion for review"): a new word with its meaning, another meaning of a known word, or an example. It validates the proposal against the installed snapshot and hands the identity-free `runatal.Suggestion` to the host's sink; nothing is published and no weight changes. Serve it only on a `Protected` endpoint with a `mcpkit.WritePolicy` and `HostPolicy{AllowWrites: true}`, and build a second package without `SaveSuggestion` for read-only endpoints. The contract lists what a host must have in place first: authorization, quotas, approval of the exact text, no identity stored with the record, retention and deletion, and one sink per edition.
+With `Options.SaveSuggestion`, the package also declares `add_word_suggestion` ("Submit a word suggestion for review"): a new word with its meaning, another meaning of a known word, or an example. It validates the proposal against the installed snapshot, has the client ask the user to approve the exact text, and only then hands the identity-free `runatal.Suggestion` to the host's sink; nothing is published and no weight changes.
+
+The write requires approval ([go-mcpkit ADR 0005](https://github.com/entur/go-mcpkit/blob/main/doc/adr/0005-write-approval.adoc)): it declares `Prepare`, so go-mcpkit registers it only on a `Protected` endpoint whose `mcpkit.WritePolicy` has `Approval`, with `HostPolicy{AllowWrites: true}` and the host's texts for the three approval refusals. The client sees the tool's title and a review text that shows the target queue and every field of the proposal, with invisible and reordering characters escaped (`\u{202E}`). Only clients with MCP revision 2026-07-28 and form elicitation can approve; the approval is client-attested, not proof that a person read the text.
+
+```go
+ep, err := b.Endpoint("suggestions", mcpkit.EndpointOptions{
+	Implementation: impl,
+	Access:         mcpkit.Protected(authenticate, "word suggestions need a signed-in user"),
+	Instructions:   rule,
+	Writes: &mcpkit.WritePolicy{
+		Authorize: authorizeWrite,
+		Approval: &mcpkit.Approval{
+			Audience:    "example-host/production",
+			Epoch:       "1",
+			Keys:        []mcpkit.ApprovalKey{{ID: "k1", Secret: keySecret}}, // 32 to 64 random bytes, the same on every replica
+			Principal:   principal,   // the verified issuer, subject, organisation and OAuth client
+			TrustClient: trustClient, // the clients whose confirmation this host accepts
+			Question:    "I approve submitting exactly this text for review",
+		},
+	},
+})
+if err != nil {
+	return err
+}
+p, err := mcptool.Package(store, runatal.InternalView, mcptool.Options{OnMiss: logMiss, SaveSuggestion: save})
+if err != nil {
+	return err
+}
+err = ep.AddPackage(p, mcpkit.HostPolicy{Admit: admit, Authorize: authorize, AllowWrites: true,
+	Failures: []mcpkit.Summary{ // answered only before the sink runs
+		{Class: mcpkit.ErrApprovalUnavailable, Text: "This client cannot ask you to approve the text, so this attempt submitted nothing. Use a client that supports approval."},
+		{Class: mcpkit.ErrApprovalDeclined, Text: "The text was not approved, so this attempt submitted nothing."},
+		{Class: mcpkit.ErrApprovalInvalid, Text: "The approval could not be used, for example because it expired, so this attempt submitted nothing."},
+	}})
+```
+
+Build a second package without `SaveSuggestion` for the other endpoints. The contract lists what a host must have in place first: authorization, quotas, trusted clients and their conformance tests, the approval keys, no identity stored with the record, retention and deletion, and one sink per edition.
 
 ## Contributing
 

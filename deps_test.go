@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// mcpkitModules are go-mcpkit and the modules it pulls in (v0.4.0). Only mcptool builds on them (doc/contract.adoc,
+// mcpkitModules are go-mcpkit and the modules it pulls in (v0.7.0). Only mcptool builds on them (doc/contract.adoc,
 // "MCP tools").
 var mcpkitModules = []string{
 	"github.com/entur/go-mcpkit",

@@ -393,7 +393,7 @@ func TestRegistration(t *testing.T) {
 			}
 			want := []mcpkit.ToolInfo{{Name: ToolName, Title: title, Description: pr.desc,
 				Output: output.Policy{MaxEnvelopeBytes: maxEnvelopeBytes, MaxStringBytes: maxStringBytes}, ReadOnly: true}}
-			if !slices.Equal(seen, want) {
+			if len(seen) != 1 || admitted(seen[0]) != want[0] || seen[0].Effective.Title != title {
 				t.Errorf("%s/%v: admitted %+v, want %+v", v, pr.profile, seen, want)
 			}
 			if d := listed(t, b, ep); d.Name != ToolName || d.Title != title || d.Description != pr.desc || d.Annotations == nil ||

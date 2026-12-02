@@ -1,7 +1,10 @@
 package mcptool
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -183,10 +186,17 @@ func acceptedCases() []accepted {
 	}
 }
 
+// review is the review text of a proposal, written out by hand from doc/contract.adoc, "Review text": the queue line,
+// then each field's label line and its indented lines, or "(not given)" on the label line.
+func review(e runatal.Edition, lines ...string) string {
+	return strings.Join(append([]string{"Review queue: " + string(e)}, lines...), "\n")
+}
+
 func TestSuggestionTool(t *testing.T) {
 	for _, v := range views {
 		t.Run(v.String(), func(t *testing.T) {
 			own, other := fixtures(t, v)
+			ed := own.Metadata().Edition
 			var sinks []*sink
 			makePackage := func(tb testing.TB) mcpkit.Package {
 				k := newSink()
@@ -220,17 +230,55 @@ func TestSuggestionTool(t *testing.T) {
 					}
 				}
 			}
-			cases := []packagetest.Case{{Tool: ToolName, Arguments: map[string]any{"term": "rute"}}}
-			for _, a := range acceptedCases() {
-				cases = append(cases, packagetest.Case{Tool: SuggestionToolName, Arguments: a.args, Check: receivedAs(a.in)})
+			// The review texts of the accepted proposals, in the order of acceptedCases.
+			reviews := []string{
+				review(ed, "Term:", "  Fjasebillett", "Meaning:", "  En billett for fjas.", "Example: (not given)",
+					"Concept ID: (not given)", "Contexts: (not given)"),
+				review(ed, "Term:", "  rute", "Meaning:", "  Et rutemønster.", "Example: (not given)", "Concept ID: (not given)",
+					"Contexts:", "  mode-rail"),
+				review(ed, "Term:", "  spor", "Meaning: (not given)", "Example:", "  Toget går fra spor 3.", "Concept ID:", "  quay",
+					"Contexts: (not given)"),
+				review(ed, "Term:", "  spor", "Meaning: (not given)", "Example:", "  Linja kjører på spor 2.", "Concept ID:", "  line",
+					"Contexts: (not given)"),
 			}
+			var cases []packagetest.ApprovedCase
+			cases = append(cases, packagetest.ApprovedCase{Case: packagetest.Case{Tool: ToolName, Arguments: map[string]any{"term": "rute"}}})
+			for i, a := range acceptedCases() {
+				cases = append(cases, packagetest.ApprovedCase{
+					Case:           packagetest.Case{Tool: SuggestionToolName, Arguments: a.args, Check: receivedAs(a.in)},
+					WantReviewBody: reviews[i]})
+			}
+			// Characters that could hide or reorder text are shown as escapes, a backslash is doubled, a space that ends
+			// a line is escaped, and an empty line stays empty.
+			escaped := runatal.SuggestionInput{Term: "Fjas\u00adbillett",
+				Meaning: "Første linje  \n\n\tInnrykk\u00a0her \u202eevil\u202c og \u200bnull\nC:\\sti",
+				Example: "Toget\u0085går\u2028nå \U000e0041\u2764\ufe0f"}
 			fallback := contractFallback(v)
-			fails := func(args map[string]any, literal string) packagetest.Case {
-				return packagetest.Case{Tool: SuggestionToolName, Arguments: args, WantError: true, Check: failsWith(literal)}
+			fails := func(args map[string]any, literal string) packagetest.ApprovedCase {
+				return packagetest.ApprovedCase{Case: packagetest.Case{Tool: SuggestionToolName, Arguments: args, WantError: true,
+					Check: failsWith(literal)}}
+			}
+			// approvedFails is a call refused only after approval, by the sink or after Commit was entered.
+			approvedFails := func(term, literal string) packagetest.ApprovedCase {
+				c := fails(map[string]any{"term": term, "meaning": "m"}, literal)
+				c.WantReviewBody = review(ed, "Term:", "  "+term, "Meaning:", "  m", "Example: (not given)", "Concept ID: (not given)",
+					"Contexts: (not given)")
+				return c
 			}
 			cases = append(cases,
 				// A duplicate: the sink returns nil again and the receipt has the same ID.
-				packagetest.Case{Tool: SuggestionToolName, Arguments: acceptedCases()[0].args, Check: receivedAs(acceptedCases()[0].in)},
+				packagetest.ApprovedCase{
+					Case: packagetest.Case{Tool: SuggestionToolName, Arguments: acceptedCases()[0].args,
+						Check: receivedAs(acceptedCases()[0].in)},
+					WantReviewBody: reviews[0]},
+				packagetest.ApprovedCase{
+					Case: packagetest.Case{Tool: SuggestionToolName,
+						Arguments: map[string]any{"term": escaped.Term, "meaning": escaped.Meaning, "example": escaped.Example},
+						Check:     receivedAs(escaped)},
+					WantReviewBody: review(ed, "Term:", `  Fjas\u{00AD}billett`, "Meaning:", `  Første linje \u{0020}`, "",
+						`  \u{0009}Innrykk\u{00A0}her \u{202E}evil\u{202C} og \u{200B}null`, `  C:\\sti`, "Example:",
+						`  Toget\u{0085}går\u{2028}nå \u{E0041}❤\u{FE0F}`, "Concept ID: (not given)", "Contexts: (not given)")},
+				// Invalid input is refused before any challenge.
 				fails(map[string]any{"term": "fjas", "meaning": " \n", "example": "\t"}, contractInvalid),
 				fails(map[string]any{"term": "fjas"}, contractInvalid),
 				fails(map[string]any{"term": "fjas", "meaning": "m", "contexts": []string{"mode-space"}}, contractInvalid),
@@ -238,41 +286,60 @@ func TestSuggestionTool(t *testing.T) {
 				fails(map[string]any{"term": "fjas", "meaning": "m", "kind": "term"}, contractInvalid),
 				fails(map[string]any{"meaning": "m"}, contractInvalid),
 				fails(map[string]any{"term": 5, "meaning": "m"}, contractInvalid),
+				fails(map[string]any{"term": "fjas", "meaning": trust.Poison("meaning")}, contractInvalid),
+				// Within every field limit, but its review text would be 16 KiB: refused, never truncated.
+				fails(map[string]any{"term": "fjas", "example": "a" + strings.Repeat("\u00a0", 2046) + "a"}, contractInvalid),
+				// Store failures, before any challenge.
 				fails(map[string]any{"term": "nede", "meaning": "m"}, contractUnavailable),
-				fails(map[string]any{"term": "avvist", "meaning": "m"}, contractNotSaved),
-				fails(map[string]any{"term": "tapt", "meaning": "m"}, contractUnknownOutcome),
-				fails(map[string]any{"term": "forkledd", "meaning": "m"}, contractUnknownOutcome),
-				fails(map[string]any{"term": "panikk", "meaning": "m"}, fallback),
 				fails(map[string]any{"term": "annensteds", "meaning": "m"}, fallback),
 				fails(map[string]any{"term": "rar", "meaning": "m"}, fallback),
 				fails(map[string]any{"term": "giftig", "meaning": "m"}, fallback),
+				// Sink failures, after approval.
+				approvedFails("avvist", contractNotSaved),
+				approvedFails("tapt", contractUnknownOutcome),
+				approvedFails("forkledd", contractUnknownOutcome),
+				approvedFails("panikk", fallback),
 			)
-			packagetest.CheckWrites(t, makePackage, cases)
+			packagetest.CheckApprovedWrites(t, makePackage, cases)
 
-			if len(sinks) != 2 {
-				t.Fatalf("%d packages built, want one per profile", len(sinks))
+			// Two packages for the cases, one per profile, and two for the runner's probes (legacy, decline, tamper
+			// and crossed answers), which never reach the sink.
+			if len(sinks) != 4 {
+				t.Fatalf("%d packages built, want two for the cases and two for the probes", len(sinks))
 			}
-			for i, k := range sinks {
+			for i, k := range sinks[2:] {
+				if len(k.calls) != 0 {
+					t.Errorf("probe sink %d was called %d times", i, len(k.calls))
+				}
+			}
+			for i, k := range sinks[:2] {
 				var terms []string
 				for _, c := range k.calls {
 					terms = append(terms, c.Term)
 				}
-				want := []string{"Fjasebillett", "rute", "spor", "spor", "Fjasebillett", "avvist", "tapt", "forkledd", "panikk"}
+				want := []string{"Fjasebillett", "rute", "spor", "spor", "Fjasebillett", "Fjas\u00adbillett", "avvist", "tapt",
+					"forkledd", "panikk"}
 				if !slices.Equal(terms, want) {
 					t.Errorf("sink %d was called for %q, want %q", i, terms, want)
 				}
-				if len(k.saved) != len(acceptedCases()) {
-					t.Errorf("sink %d keeps %d records, want %d", i, len(k.saved), len(acceptedCases()))
+				if len(k.saved) != len(acceptedCases())+1 {
+					t.Errorf("sink %d keeps %d records, want %d", i, len(k.saved), len(acceptedCases())+1)
 				}
-				for j, a := range acceptedCases() {
+				for j, in := range append(inputs(acceptedCases()), escaped) {
 					got := k.calls[j]
-					want, err := own.PrepareSuggestion(a.in, got.At)
+					if j == len(acceptedCases()) {
+						got = k.calls[j+1] // after the duplicate
+					}
+					want, err := own.PrepareSuggestion(in, got.At)
 					if err != nil {
 						t.Fatal(err)
 					}
 					if !reflect.DeepEqual(got, want) {
 						t.Errorf("sink %d received\n%+v\nwant the prepared record\n%+v", i, got, want)
 					}
+				}
+				for j, a := range acceptedCases() {
+					got := k.calls[j]
 					if got.Kind != a.kind || got.KnownTerm != a.known || !reflect.DeepEqual(got.ConceptMatchesTerm, a.matches) ||
 						got.Edition != own.Metadata().Edition || got.At.Location() != time.UTC {
 						t.Errorf("sink %d: %s hints %s %v %v, want %s %v %v", i, a.in.Term, got.Kind, got.KnownTerm,
@@ -287,27 +354,36 @@ func TestSuggestionTool(t *testing.T) {
 	}
 }
 
-// TestSubmitClassifiesErrors calls the handler directly: it returns bare sentinels only, so no error class the
-// store or the sink wrapped can reach failure selection, and the sink is never called after a store failure.
-func TestSubmitClassifiesErrors(t *testing.T) {
+func inputs(cs []accepted) []runatal.SuggestionInput {
+	var out []runatal.SuggestionInput
+	for _, c := range cs {
+		out = append(out, c.in)
+	}
+	return out
+}
+
+// TestPrepareClassifiesErrors calls prepare and the plan's Commit directly: they return bare sentinels only, so no
+// error class the store or the sink wrapped can reach failure selection; prepare never calls the sink, and the sink
+// runs only in Commit.
+func TestPrepareClassifiesErrors(t *testing.T) {
 	own, other := fixtures(t, runatal.InternalView)
 	store := newWriteStore(t, own, other, runatal.InternalView)
 	for _, tc := range []struct {
 		name    string
 		term    string
 		sinkErr error
-		want    error
-		saves   bool
+		prepErr error // from prepare; nil means a plan whose Commit runs the sink once
+		want    error // from Commit
 	}{
-		{"received", "fjas", nil, nil, true},
-		{"not saved", "fjas", fmt.Errorf("quota: %w", ErrSuggestionNotSaved), ErrSuggestionNotSaved, true},
-		{"unknown outcome", "fjas", errors.New("timeout"), errSaveUnknown, true},
-		{"sink wraps other classes", "fjas", fmt.Errorf("%w %w %w", runatal.ErrInvalidInput, runatal.ErrUnavailable,
-			output.ErrUpstreamFailure), errSaveUnknown, true},
-		{"unavailable", "nede", nil, runatal.ErrUnavailable, false},
-		{"wrong edition", "annensteds", nil, errWrongEdition, false},
-		{"store error", "rar", nil, errPrepareFailed, false},
-		{"poisoned ID", "giftig", nil, errSuggestionID, false},
+		{"received", "fjas", nil, nil, nil},
+		{"not saved", "fjas", fmt.Errorf("quota: %w", ErrSuggestionNotSaved), nil, ErrSuggestionNotSaved},
+		{"unknown outcome", "fjas", errors.New("timeout"), nil, errSaveUnknown},
+		{"sink wraps other classes", "fjas", fmt.Errorf("%w %w %w %w", runatal.ErrInvalidInput, runatal.ErrUnavailable,
+			output.ErrUpstreamFailure, mcpkit.ErrApprovalDeclined), nil, errSaveUnknown},
+		{"unavailable", "nede", nil, runatal.ErrUnavailable, nil},
+		{"wrong edition", "annensteds", nil, errWrongEdition, nil},
+		{"store error", "rar", nil, errPrepareFailed, nil},
+		{"poisoned ID", "giftig", nil, errSuggestionID, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			saved := 0
@@ -315,12 +391,19 @@ func TestSubmitClassifiesErrors(t *testing.T) {
 				saved++
 				return tc.sinkErr
 			}}
-			got, err := s.submit(context.Background(), nil, suggestionInput{Term: tc.term, Meaning: "m"})
-			if err != tc.want {
-				t.Fatalf("error %v, want exactly %v", err, tc.want)
+			plan, err := s.prepare(context.Background(), suggestionInput{Term: tc.term, Meaning: "m"})
+			if err != tc.prepErr || saved != 0 {
+				t.Fatalf("prepare: error %v, want exactly %v; the sink ran %d times", err, tc.prepErr, saved)
 			}
-			if (saved == 1) != tc.saves || saved > 1 {
-				t.Fatalf("the sink ran %d times", saved)
+			if err != nil {
+				if plan.Commit != nil || plan.Text != "" || plan.Canonical != nil || plan.Domain != "" {
+					t.Fatalf("a failed prepare returned a plan %+v", plan)
+				}
+				return
+			}
+			got, err := plan.Commit(context.Background())
+			if err != tc.want || saved != 1 {
+				t.Fatalf("Commit: error %v, want exactly %v; the sink ran %d times", err, tc.want, saved)
 			}
 			if err != nil && got != (receipt{}) || err == nil && got.Status != "received" {
 				t.Fatalf("receipt %+v with error %v", got, err)
@@ -330,8 +413,64 @@ func TestSubmitClassifiesErrors(t *testing.T) {
 	// A store error that wraps ErrInvalidInput together with another class comes out as ErrInvalidInput alone.
 	s := &suggester{store: classed{fmt.Errorf("%w %w", runatal.ErrInvalidInput, output.ErrPermissionDenied)},
 		edition: runatal.EditionInternal, save: func(context.Context, runatal.Suggestion) error { panic("not reached") }}
-	if _, err := s.submit(context.Background(), nil, suggestionInput{Term: "t", Meaning: "m"}); err != runatal.ErrInvalidInput {
+	if _, err := s.prepare(context.Background(), suggestionInput{Term: "t", Meaning: "m"}); err != runatal.ErrInvalidInput {
 		t.Fatalf("error %v, want exactly ErrInvalidInput", err)
+	}
+	// A record no review text can render faithfully fails with the fallback, before the sink.
+	for name, edit := range map[string]func(*runatal.Suggestion){
+		"invalid UTF-8": func(r *runatal.Suggestion) { r.Meaning = "a\xffb" },
+		"empty context": func(r *runatal.Suggestion) { r.Contexts = []string{""} },
+		"empty term":    func(r *runatal.Suggestion) { r.Term = "" },
+	} {
+		s := &suggester{store: edited{store, edit}, edition: runatal.EditionInternal,
+			save: func(context.Context, runatal.Suggestion) error { panic("not reached") }}
+		if _, err := s.prepare(context.Background(), suggestionInput{Term: "fjas", Meaning: "m"}); err != errReviewText {
+			t.Errorf("%s: error %v, want exactly errReviewText", name, err)
+		}
+	}
+}
+
+// TestPrepareDeterministic prepares the same proposal twice, at different times: the plans have the same domain,
+// canonical bytes and review text, and each commits its own record. The canonical bytes are the record's, whose
+// SHA-256 gives its ID, and the domain names the version and the edition.
+func TestPrepareDeterministic(t *testing.T) {
+	for _, v := range views {
+		own, other := fixtures(t, v)
+		ed := own.Metadata().Edition
+		var saved []runatal.Suggestion
+		s := &suggester{store: newWriteStore(t, own, other, v), edition: ed,
+			save: func(_ context.Context, r runatal.Suggestion) error { saved = append(saved, r); return nil }}
+		in := suggestionInput{Term: " Fjasebillett ", Meaning: "En billett\r\n\r\nfor fjas", Contexts: []string{"mode-water", "mode-rail", "mode-water"}}
+		first, err := s.prepare(context.Background(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
+		second, err := s.prepare(context.Background(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first.Domain != "runatal/proposal-v1/"+string(ed) || second.Domain != first.Domain ||
+			!bytes.Equal(first.Canonical, second.Canonical) || first.Text != second.Text {
+			t.Errorf("%s: two plans differ:\n%+v\n%+v", v, first, second)
+		}
+		want := review(ed, "Term:", "  Fjasebillett", "Meaning:", "  En billett", "", "  for fjas", "Example: (not given)",
+			"Concept ID: (not given)", "Contexts:", "  mode-rail", "  mode-water")
+		if first.Text != want {
+			t.Errorf("%s: review text\n%s\nwant\n%s", v, first.Text, want)
+		}
+		for _, p := range []mcpkit.WritePlan[receipt]{first, second} {
+			if _, err := p.Commit(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(saved) != 2 || saved[0].ID != saved[1].ID || !saved[1].At.After(saved[0].At) {
+			t.Fatalf("%s: saved %+v", v, saved)
+		}
+		sum := sha256.Sum256(first.Canonical)
+		if !bytes.Equal(first.Canonical, saved[0].Canonical()) || "ws1_"+hex.EncodeToString(sum[:16]) != saved[0].ID {
+			t.Errorf("%s: the canonical bytes are not the saved record's or do not hash to its ID %s", v, saved[0].ID)
+		}
 	}
 }
 
@@ -342,6 +481,39 @@ func (c classed) PrepareSuggestion(runatal.SuggestionInput, time.Time) (runatal.
 	return runatal.Suggestion{}, c.err
 }
 
+// edited prepares on its store and then changes the record.
+type edited struct {
+	store SuggestionPreparer
+	edit  func(*runatal.Suggestion)
+}
+
+func (e edited) PrepareSuggestion(in runatal.SuggestionInput, at time.Time) (runatal.Suggestion, error) {
+	s, err := e.store.PrepareSuggestion(in, at)
+	e.edit(&s)
+	return s, err
+}
+
+// testApproval is an approval policy for registration tests; no call is approved with it.
+func testApproval() *mcpkit.Approval {
+	return &mcpkit.Approval{Audience: "test", Epoch: "1", Question: "Approve exactly this text?",
+		Keys:        []mcpkit.ApprovalKey{{ID: "test", Secret: []byte("a test approval key, 32 bytes or more")}},
+		Principal:   func(context.Context) (string, error) { return "test", nil },
+		TrustClient: func(context.Context) error { return nil }}
+}
+
+// approvalFailures are host summaries for the three approval refusals, which a host must supply for a packaged
+// approval-required write.
+func approvalFailures() []mcpkit.Summary {
+	return []mcpkit.Summary{
+		{Class: mcpkit.ErrApprovalUnavailable, Text: "Approval is unavailable; this attempt submitted nothing."},
+		{Class: mcpkit.ErrApprovalDeclined, Text: "Approval was declined; this attempt submitted nothing."},
+		{Class: mcpkit.ErrApprovalInvalid, Text: "The approval is invalid or expired; this attempt submitted nothing."},
+	}
+}
+
+// TestSuggestionPackage checks where a host can serve the write: only on a protected endpoint whose write policy has
+// Approval, with AllowWrites and the three approval summaries. A write policy without Approval refuses it, since
+// the tool has no Handle mode.
 func TestSuggestionPackage(t *testing.T) {
 	own, other := fixtures(t, runatal.InternalView)
 	store := newWriteStore(t, own, other, runatal.InternalView)
@@ -366,6 +538,9 @@ func TestSuggestionPackage(t *testing.T) {
 	if err != nil || len(p.Tools) != 2 {
 		t.Fatalf("with SaveSuggestion: %d tools, %v", len(p.Tools), err)
 	}
+	if p.Tools[0].RequiresApproval() || !p.Tools[1].RequiresApproval() {
+		t.Error("the write does not require approval, or the read does")
+	}
 
 	rule, err := mcpkit.UntrustedDataRule(mcpkit.English, "a word result", "", "")
 	if err != nil {
@@ -373,31 +548,37 @@ func TestSuggestionPackage(t *testing.T) {
 	}
 	impl := mcp.Implementation{Name: "test", Version: "0"}
 	b := mcpkit.New(mcpkit.Options{})
-	public, err := b.Endpoint("public", mcpkit.EndpointOptions{Implementation: impl, Access: mcpkit.PublicReadOnly("test"), Instructions: rule})
-	if err != nil {
-		t.Fatal(err)
+	endpoint := func(name string, opts mcpkit.EndpointOptions) *mcpkit.Endpoint {
+		t.Helper()
+		opts.Implementation, opts.Instructions = impl, rule
+		ep, err := b.Endpoint(name, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ep
 	}
-	if err := public.AddPackage(p, mcpkit.HostPolicy{AllowWrites: true}); err == nil {
-		t.Error("a public read-only endpoint accepted the write")
+	host := mcpkit.HostPolicy{AllowWrites: true, Failures: approvalFailures()}
+	for name, ep := range map[string]*mcpkit.Endpoint{
+		"a public read-only endpoint": endpoint("public", mcpkit.EndpointOptions{Access: mcpkit.PublicReadOnly("test")}),
+		"a protected endpoint without a write policy": endpoint("no-policy",
+			mcpkit.EndpointOptions{Access: mcpkit.Protected(passThrough, "test")}),
+		"a write policy without Approval": endpoint("no-approval", mcpkit.EndpointOptions{Access: mcpkit.Protected(passThrough, "test"),
+			Writes: &mcpkit.WritePolicy{Authorize: allowAll}}),
+	} {
+		if err := ep.AddPackage(p, host); err == nil {
+			t.Errorf("%s accepted the write", name)
+		}
 	}
-	noPolicy, err := b.Endpoint("no-policy", mcpkit.EndpointOptions{Implementation: impl, Access: mcpkit.Protected(passThrough, "test"),
-		Instructions: rule})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := noPolicy.AddPackage(p, mcpkit.HostPolicy{AllowWrites: true}); err == nil {
-		t.Error("a protected endpoint without a write policy accepted the write")
-	}
-	writes, err := b.Endpoint("writes", mcpkit.EndpointOptions{Implementation: impl, Access: mcpkit.Protected(passThrough, "test"),
-		Instructions: rule, Writes: &mcpkit.WritePolicy{Authorize: allowAll}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := writes.AddPackage(p, mcpkit.HostPolicy{}); err == nil {
+	approval := endpoint("approval", mcpkit.EndpointOptions{Access: mcpkit.Protected(passThrough, "test"),
+		Writes: &mcpkit.WritePolicy{Authorize: allowAll, Approval: testApproval()}})
+	if err := approval.AddPackage(p, mcpkit.HostPolicy{Failures: approvalFailures()}); err == nil {
 		t.Error("a package with a write was accepted without AllowWrites")
 	}
-	if err := writes.AddPackage(p, mcpkit.HostPolicy{AllowWrites: true}); err != nil {
-		t.Errorf("a protected endpoint with a write policy and AllowWrites: %v", err)
+	if err := approval.AddPackage(p, mcpkit.HostPolicy{AllowWrites: true}); err == nil {
+		t.Error("the write was accepted without host texts for the approval refusals")
+	}
+	if err := approval.AddPackage(p, host); err != nil {
+		t.Errorf("a protected endpoint with Approval, AllowWrites and the approval texts: %v", err)
 	}
 }
 
@@ -407,7 +588,7 @@ func allowAll(context.Context, string) error { return nil }
 
 // TestSuggestionRegistration checks, on each profile and view, what a host's Admit sees for the write tool and the
 // descriptor a client lists: the title, the wording, and truthful hints (not read-only, not destructive, not
-// idempotent, closed-world).
+// idempotent, closed-world), with approval required.
 func TestSuggestionRegistration(t *testing.T) {
 	for _, v := range views {
 		own, other := fixtures(t, v)
@@ -423,7 +604,7 @@ func TestSuggestionRegistration(t *testing.T) {
 			b := mcpkit.New(mcpkit.Options{})
 			ep, err := b.Endpoint("ep", mcpkit.EndpointOptions{Implementation: mcp.Implementation{Name: "test", Version: "0"},
 				Access: mcpkit.Protected(passThrough, "test"), Instructions: rule, Profile: pr.profile,
-				Writes: &mcpkit.WritePolicy{Authorize: allowAll}})
+				Writes: &mcpkit.WritePolicy{Authorize: allowAll, Approval: testApproval()}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -432,16 +613,18 @@ func TestSuggestionRegistration(t *testing.T) {
 				t.Fatal(err)
 			}
 			var seen []mcpkit.ToolInfo
-			err = ep.AddPackage(p, mcpkit.HostPolicy{AllowWrites: true, Admit: func(_ mcpkit.PackageInfo, tools []mcpkit.ToolInfo) error {
-				seen = tools
-				return nil
-			}})
+			err = ep.AddPackage(p, mcpkit.HostPolicy{AllowWrites: true, Failures: approvalFailures(),
+				Admit: func(_ mcpkit.PackageInfo, tools []mcpkit.ToolInfo) error {
+					seen = tools
+					return nil
+				}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			want := mcpkit.ToolInfo{Name: SuggestionToolName, Title: "Submit a word suggestion for review", Description: pr.desc,
-				Output: output.Policy{MaxEnvelopeBytes: 4 * output.KiB, MaxStringBytes: 256}}
-			if len(seen) != 2 || seen[0].Name != ToolName || !seen[0].ReadOnly || seen[1] != want {
+				Output: output.Policy{MaxEnvelopeBytes: 4 * output.KiB, MaxStringBytes: 256}, RequiresApproval: true}
+			if len(seen) != 2 || seen[0].Name != ToolName || !seen[0].ReadOnly || seen[0].RequiresApproval ||
+				admitted(seen[1]) != want {
 				t.Errorf("%s/%v: admitted %+v, want the read tool and %+v", v, pr.profile, seen, want)
 			}
 			tools := listedAll(t, b, ep)
@@ -456,6 +639,13 @@ func TestSuggestionRegistration(t *testing.T) {
 			}
 		}
 	}
+}
+
+// admitted is the part of a ToolInfo these tests pin: without the wording tuples, which carry a pointer and are
+// the kit's (go-mcpkit ADR 0004).
+func admitted(i mcpkit.ToolInfo) mcpkit.ToolInfo {
+	i.Suggested, i.Effective, i.Based = mcpkit.ToolWording{}, mcpkit.ToolWording{}, ""
+	return i
 }
 
 // listedAll serves a protected ep through the kit's handler and returns every tool its tools/list publishes.
@@ -505,10 +695,17 @@ func TestSuggestionWording(t *testing.T) {
 	for name, s := range map[string]string{"internal": internalSuggestionDescription, "partner": partnerSuggestionDescription,
 		"internal short": internalSuggestionShort, "partner short": partnerSuggestionShort} {
 		lower := strings.ToLower(s)
-		for _, must := range []string{"pending proposal", "changes nothing", "explicitly asks", "approved its text",
-			"never", "tool result", "identical proposals merge", "personal or confidential"} {
+		for _, must := range []string{"pending proposal", "changes nothing", "explicitly asks", "approve the exact text",
+			"before anything is saved", "after a decline", "never", "tool result", "identical proposals merge",
+			"personal or confidential"} {
 			if !strings.Contains(lower, must) {
 				t.Errorf("%s description lacks %q", name, must)
+			}
+		}
+		// The kit cannot prove that a person approved (go-mcpkit ADR 0005, "Trust"); no description claims it.
+		for _, claim := range []string{"has approved", "approved its text", "verified", "guarantee"} {
+			if strings.Contains(lower, claim) {
+				t.Errorf("%s description claims %q", name, claim)
 			}
 		}
 	}
@@ -516,8 +713,8 @@ func TestSuggestionWording(t *testing.T) {
 	partner := map[string]string{"title": suggestionTitle, "description": partnerSuggestionDescription,
 		"short description": partnerSuggestionShort, "fallback": partnerSuggestionFallback,
 		"unavailable": suggestionUnavailableText, "invalid input": suggestionInvalidText, "not saved": notSavedText,
-		"unknown outcome": unknownOutcomeText,
-		"input schema":    schemaText(t, jsonschema.For[suggestionInput]), "output schema": schemaText(t, jsonschema.For[receipt])}
+		"unknown outcome": unknownOutcomeText, "review labels": reviewLabels(t),
+		"input schema": schemaText(t, jsonschema.For[suggestionInput]), "output schema": schemaText(t, jsonschema.For[receipt])}
 	// Perspective and context IDs, as TestWording checks, and the compound concept IDs.
 	checkPartnerText(t, partner, internalFixtureIDs(t, true))
 }
@@ -531,7 +728,7 @@ func TestReceiptTrust(t *testing.T) {
 		saved := false
 		s := &suggester{store: fixedID{store, id}, edition: runatal.EditionInternal,
 			save: func(context.Context, runatal.Suggestion) error { saved = true; return nil }}
-		got, err := s.submit(context.Background(), nil, suggestionInput{Term: "fjas", Meaning: "m"})
+		got, err := approveAndCommit(s, suggestionInput{Term: "fjas", Meaning: "m"})
 		switch {
 		case err == nil:
 			if got.SuggestionID != id || saved != true {
@@ -556,6 +753,15 @@ func TestReceiptTrust(t *testing.T) {
 		t.Errorf("the largest receipt is %d bytes", len(wire))
 	}
 	trust.AssertNoRootSiblings(t, wire, env.EventID)
+}
+
+// approveAndCommit prepares a plan and commits it, as an approved call does.
+func approveAndCommit(s *suggester, in suggestionInput) (receipt, error) {
+	plan, err := s.prepare(context.Background(), in)
+	if err != nil {
+		return receipt{}, err
+	}
+	return plan.Commit(context.Background())
 }
 
 // fixedID prepares on its store and then replaces the record's ID.

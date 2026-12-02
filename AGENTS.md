@@ -6,8 +6,7 @@ Follow [entur/ai](https://github.com/entur/ai) ([CONVENTIONS.md](https://github.
 - Go `1.27.4` (the `go` directive). CI tests that floor and the current stable release.
 - Public repository: nothing internal to Entur in files, commits or PRs. Test data is synthetic and public-safe: no
   real snapshot, no internal source, URL, API, team channel or product name. A host supplies its own contact
-  (`mcptool.Options.Contact`) and wording (`mcpkit.HostPolicy.Wording`, which needs a go-mcpkit release with host
-  wording; v0.4.0, the version `go.mod` requires, does not have it).
+  (`mcptool.Options.Contact`) and wording (`mcpkit.HostPolicy.Wording`).
 - The contract is `doc/contract.adoc` (AsciiDoc): the snapshot schema 1.0, engine rules, refresh, missing words,
   word suggestions and the MCP tools. Change it in the same pull request as the code that changes the contract.
   Decisions live in ADRs under `doc/adr/` (AsciiDoc).
@@ -16,6 +15,13 @@ Follow [entur/ai](https://github.com/entur/ai) ([CONVENTIONS.md](https://github.
   logging SDK. `TestImportGraph` enforces this per package and pins every `go.mod` requirement. `mcptool`'s
   `TestLibraryRules` checks its own source: direct imports from a reviewed allowlist only, and no `go` statement,
   `time.AfterFunc`, `init` or package state other than sentinel errors.
+- `add_word_suggestion` is approval-only (go-mcpkit ADR 0005, this repo's ADR 0002): it declares `Prepare`, never
+  `Handle`. A host serves it on a protected endpoint with
+  `Writes: &mcpkit.WritePolicy{Authorize: authorizeWrite, Approval: &mcpkit.Approval{...}}` and
+  `ep.AddPackage(p, mcpkit.HostPolicy{AllowWrites: true, Failures: approvalTexts})`, where `approvalTexts` answer
+  `mcpkit.ErrApprovalUnavailable`, `ErrApprovalDeclined` and `ErrApprovalInvalid` (README,
+  `ExamplePackage_approvedWrites`).
+  Test it with `packagetest.CheckApprovedWrites` and hand-written review-text goldens.
 - No mutable package-level state and no `init`. The exception is sentinel errors (`var ErrX = errors.New(...)`).
   No hidden goroutines, environment reads or global logging in library code.
 - The engine is immutable after `Load`; results are copies.

@@ -1,0 +1,69 @@
+= 2. Word suggestions only through approval of their exact text
+
+== Status
+
+Accepted, 2026-12-02.
+
+== Context
+
+`add_word_suggestion` saves a proposed word, meaning or example for a curator. The contract ("Word suggestions",
+"Host obligations") has always required trusted approval of the exact text, and left building it to each host: the
+write declared go-mcpkit's `Handle`, which runs the sink as soon as the model calls the tool. A host that served the
+tool without its own approval path would save text that no person had seen.
+
+go-mcpkit v0.7.0 adds approval of the exact content of a write (go-mcpkit ADR 0005), through the multi-round-trip
+requests of MCP revision 2026-07-28. A write declares `Prepare`, which returns a `WritePlan`: a domain, a canonical
+encoding of the proposal, a review text and a `Commit` that is the only effect. The kit shows the escaped title and
+the fenced review text in a form elicitation, binds the client's answer to the canonical bytes, the displayed
+message, the raw arguments, the caller, the tool, the endpoint and a 300 s lifetime, and runs `Commit` only on an
+exact acceptance. It is client-attested confirmation, not proof that a person read the text.
+
+== Decision
+
+* `add_word_suggestion` declares `Prepare` and no `Handle`. There is no mode without approval, because the contract
+  requires approval. go-mcpkit therefore registers it only on a protected endpoint whose `WritePolicy` has
+  `Approval`; a host cannot drop the requirement by leaving out a field.
+* `Prepare` calls `PrepareSuggestion` with the round's time and keeps the existing failure mapping. Its plan:
+** `Domain` is `runatal/proposal-v1/<edition>`: the canonicalisation version and the target queue.
+** `Canonical` is the `proposal-v1` encoding the content ID is computed over, exported as `Suggestion.Canonical()`.
+   The approval and the ID cover the same bytes.
+** `Text` renders the edition and every canonical field, in a fixed order with fixed English labels, and nothing
+   else. The hints, the time and the snapshot metadata are outside the proposal, so a refresh that changes only them
+   keeps the approval.
+** `Commit` hands the record prepared in the verifying round to the sink and answers the receipt.
+* The review text escapes every character that could hide or reorder text (white space other than the space and the
+  line break, controls, format characters such as the bidirectional controls, private-use characters,
+  noncharacters, variation selectors and other default-ignorable code points) as `\u{X}`, doubles the backslash and
+  escapes a space that ends a line. The rendering is injective, nothing is lost, and the text meets go-mcpkit's
+  display rules. The alternative of replacing such characters, as `retrieved` does for snapshot text, would show a
+  text that differs from the record saved; refusing them would change the input rules of `PrepareSuggestion`.
+* A proposal whose review text would exceed go-mcpkit's 8 KiB is refused as invalid input, never truncated. Without
+  line breaks or escapes, a proposal at every field limit renders in at most 7,528 bytes.
+* The descriptions say that each call has the client ask the user to approve the exact text and that a declined call
+  saves nothing. They no longer ask the model to collect approval in the conversation, and they never claim that a
+  person approved.
+* The host keeps what the kit does not provide: the approval keys, audience, epoch, principal and question; the
+  three refusal texts; which clients it trusts and their conformance tests; entitlement and quotas; the sink, its
+  atomic uniqueness and retention.
+* go-mcpkit goes to v0.7.0, which also brings host wording (`HostPolicy.Wording`, since v0.5.0) and requires Go 1.27.4.
+  go-sdk stays at v1.9.0.
+
+== Consequences
+
+=== Positive
+
+* No host can serve `add_word_suggestion` without approval of the exact text that the sink receives.
+* The approved bytes are the bytes the ID is computed over, and the review text shows them completely and
+  unambiguously, the target queue included.
+
+=== Negative
+
+* Only clients with protocol revision 2026-07-28 and form elicitation can submit. The others answer the host's
+  "unavailable" text.
+* A host must add an approval policy, keys and three refusal texts, and each approved write costs two authorised
+  requests.
+* An approval can be replayed for five minutes; the sink's uniqueness by edition and ID keeps one record.
+* Proposals with many line breaks or escaped characters can be refused although every field is within its limit.
+* `Options.SaveSuggestion` keeps its signature, but a package with it no longer registers on an endpoint without
+  `Approval`: hosts that served the write under go-mcpkit ADR 0003's host-managed mode must move to an approval
+  endpoint.
