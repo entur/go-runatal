@@ -29,7 +29,7 @@ authenticated client.
 * Snapshot data, the publisher, infrastructure and tests against real snapshots live outside this repository and
   depend on this module like any host.
 * Releases follow go-mcpkit: release-please on `main`, a check that the module proxy's hash equals the tagged tree,
-  immutable releases and a tag audit.
+  and immutable releases.
 
 == Consequences
 
