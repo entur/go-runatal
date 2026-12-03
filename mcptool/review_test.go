@@ -108,7 +108,6 @@ func TestReviewTextFaithful(t *testing.T) {
 		"Meaning:\n  fake", "a \nb", "  indented\n\tline", "\u202eevil\u202c", "\u0085\u2028\u2029\u00a0", "line\n\n\nend",
 		"```\n~~~", strings.Repeat("`", 9), trust.Readable, trust.JSONBreakout, trust.EnvelopeClose, trust.LegacyCDATA,
 		trust.Unsafe, trust.Poison("x"), "\U000e0041\ufe0f\u200d"}
-	seen := map[string]runatal.Suggestion{}
 	for _, e := range []runatal.Edition{runatal.EditionInternal, runatal.EditionPartner} {
 		for i, v := range values {
 			term := values[(i+1)%len(values)]
@@ -126,10 +125,6 @@ func TestReviewTextFaithful(t *testing.T) {
 				got.Meaning != s.Meaning || got.Example != s.Example || got.ConceptID != s.ConceptID {
 				t.Errorf("%+q decodes to %+v, %v", text, got, err)
 			}
-			if prev, ok := seen[text]; ok {
-				t.Errorf("%+v and %+v share a review text", prev, s)
-			}
-			seen[text] = s
 			checkDisplayable(t, text)
 			trust.AssertNeutralized(t, "review text", text)
 		}

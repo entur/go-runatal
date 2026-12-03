@@ -38,7 +38,7 @@ func reviewText(s runatal.Suggestion) (string, error) {
 	if slices.Contains(s.Contexts, "") {
 		return "", errReviewText
 	}
-	for _, v := range append([]string{string(s.Edition), s.Term, s.Meaning, s.Example, s.ConceptID}, s.Contexts...) {
+	for _, v := range append([]string{s.Term, s.Meaning, s.Example, s.ConceptID}, s.Contexts...) {
 		if !utf8.ValidString(v) {
 			return "", errReviewText
 		}

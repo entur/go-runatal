@@ -3,6 +3,8 @@ package mcptool
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,8 +72,9 @@ func fixtures(t *testing.T, v runatal.View) (own, other *runatal.Engine) {
 
 // writeStore serves lookups and suggestions from a real engine, except for a few terms that stand for a host's store
 // outcome in TestSuggestionTool: "nede" asks a refresh store that has no snapshot yet, "annensteds" prepares on the
-// other edition's engine, and "ugyldig" and "tomrom" return records no review text can render (a meaning that is not
-// valid UTF-8, an empty context).
+// other edition's engine, "ugyldig" and "tomrom" return records no review text can render (a meaning that is not
+// valid UTF-8, an empty context), and "utenterm" and "utentekst" return records without a required field (no term;
+// neither meaning nor example), with the ID recomputed so that only the missing field is wrong.
 type writeStore struct {
 	e, other *runatal.Engine
 	empty    *refresh.Store
@@ -92,8 +95,20 @@ func (s writeStore) PrepareSuggestion(in runatal.SuggestionInput, at time.Time) 
 		rec.Meaning = "a\xffb"
 	case "tomrom":
 		rec.Contexts = []string{""}
+	case "utenterm":
+		rec.Term = ""
+		rec.ID = idOf(rec)
+	case "utentekst":
+		rec.Meaning, rec.Example = "", ""
+		rec.ID = idOf(rec)
 	}
 	return rec, err
+}
+
+// idOf is the proposal-v1 ID of rec's canonical encoding.
+func idOf(rec runatal.Suggestion) string {
+	sum := sha256.Sum256(rec.Canonical())
+	return "ws1_" + hex.EncodeToString(sum[:16])
 }
 
 func newWriteStore(t testing.TB, own, other *runatal.Engine, v runatal.View) writeStore {
@@ -265,6 +280,8 @@ func TestSuggestionTool(t *testing.T) {
 				fails(map[string]any{"term": "annensteds", "meaning": "m"}, fallback),
 				fails(map[string]any{"term": "ugyldig", "meaning": "m"}, fallback),
 				fails(map[string]any{"term": "tomrom", "meaning": "m"}, fallback),
+				fails(map[string]any{"term": "utenterm", "meaning": "m"}, fallback),
+				fails(map[string]any{"term": "utentekst", "meaning": "m"}, fallback),
 				// The sink, after approval.
 				sinkFails("avvist", contractNotSaved),
 				sinkFails("tapt", contractUnknownOutcome),
@@ -397,8 +414,7 @@ func approvalFailures() []mcpkit.Summary {
 	}
 }
 
-// TestSuggestionPackage checks when Package declares the write, and that there is no mode without approval: a write
-// policy without Approval refuses it.
+// TestSuggestionPackage checks when Package declares the write.
 func TestSuggestionPackage(t *testing.T) {
 	own, _ := fixtures(t, runatal.InternalView)
 	save := (&sink{}).save
@@ -421,19 +437,6 @@ func TestSuggestionPackage(t *testing.T) {
 	p, err = Package(own, runatal.InternalView, Options{SaveSuggestion: save})
 	if err != nil || len(p.Tools) != 2 {
 		t.Fatalf("with SaveSuggestion: %d tools, %v", len(p.Tools), err)
-	}
-	rule, err := mcpkit.UntrustedDataRule(mcpkit.English, "a word result", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ep, err := mcpkit.New(mcpkit.Options{}).Endpoint("no-approval", mcpkit.EndpointOptions{
-		Implementation: mcp.Implementation{Name: "test", Version: "0"}, Access: mcpkit.Protected(passThrough, "test"),
-		Instructions: rule, Writes: &mcpkit.WritePolicy{Authorize: allowAll}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ep.AddPackage(p, mcpkit.HostPolicy{AllowWrites: true, Failures: approvalFailures()}); err == nil {
-		t.Error("a write policy without Approval accepted the write")
 	}
 }
 

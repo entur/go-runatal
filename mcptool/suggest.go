@@ -28,7 +28,8 @@ const (
 var (
 	// errSaveUnknown is any sink error other than ErrSuggestionNotSaved: the suggestion may have been saved.
 	errSaveUnknown = errors.New("mcptool: saving the suggestion could not be confirmed")
-	// errPrepareFailed is a store error other than ErrUnavailable or ErrInvalidInput; nothing reached the sink.
+	// errPrepareFailed is a store error other than ErrUnavailable or ErrInvalidInput, or a prepared record without a
+	// term or without both meaning and example; nothing reached the sink.
 	errPrepareFailed = errors.New("mcptool: preparing the suggestion failed")
 	// errSuggestionID is a prepared record whose ID cannot be shown exactly; nothing reached the sink.
 	errSuggestionID = errors.New("mcptool: the prepared suggestion has no usable ID")
@@ -103,6 +104,10 @@ func (s *suggester) prepare(_ context.Context, in suggestionInput) (mcpkit.Write
 	}
 	if rec.Edition != s.edition {
 		return mcpkit.WritePlan[receipt]{}, errWrongEdition
+	}
+	// A host may implement SuggestionPreparer: refuse a record without the fields the contract requires.
+	if rec.Term == "" || rec.Meaning == "" && rec.Example == "" {
+		return mcpkit.WritePlan[receipt]{}, errPrepareFailed
 	}
 	id := retrieved.Opaque(rec.ID, suggestionIDBytes)
 	if id == "" {

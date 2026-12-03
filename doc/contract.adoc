@@ -586,7 +586,7 @@ holds no contributor, user, partner organisation, request, session, trace, `even
 
 === The sink
 
-`Options.SaveSuggestion` is the host's sink. It receives every prepared suggestion of the view's edition.
+`Options.SaveSuggestion` is the host's sink. It receives every approved suggestion of the view's edition.
 
 * It must return nil only when the suggestion is durably accepted, or an identical one is already retained. A log
   line, a buffer or an unacknowledged job is not acceptance, and `OnMiss` is never a sink.
