@@ -38,7 +38,7 @@ func TestReviewTextGolden(t *testing.T) {
 			"Review queue: partner\nTerm:\n  Blåbærsyltetøy\nMeaning:\n  Syltetøy laget av blåbær.\nExample:\n" +
 				"  Jeg liker blåbærsyltetøy.\nConcept ID:\n  quay\nContexts:\n  mode-water"},
 	} {
-		got, err := reviewText(tc.s)
+		got, err := ReviewText(tc.s)
 		if err != nil || got != tc.want {
 			t.Errorf("review text %q, %v\nwant %q", got, err, tc.want)
 		}
@@ -58,7 +58,7 @@ func TestReviewTextEscapes(t *testing.T) {
 		"\u034f": `\u{034F}`, "\u115f": `\u{115F}`, "\u3164": `\u{3164}`, "\u180e": `\u{180E}`,
 		`\`: `\\`, `\u{202E}`: `\\u{202E}`, "a b": "a b", "å€«»–—😀": "å€«»–—😀", "e\u0301": "e\u0301", "<b>`x`</b>": "<b>`x`</b>",
 	} {
-		got, err := reviewText(proposal(runatal.EditionInternal, "t", "a"+in+"z", "", ""))
+		got, err := ReviewText(proposal(runatal.EditionInternal, "t", "a"+in+"z", "", ""))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -67,7 +67,7 @@ func TestReviewTextEscapes(t *testing.T) {
 		}
 	}
 	// A space that ends a line is escaped, so trailing space is visible; other spaces are not.
-	got, err := reviewText(proposal(runatal.EditionInternal, "t", "a  \n  b", "", ""))
+	got, err := ReviewText(proposal(runatal.EditionInternal, "t", "a  \n  b", "", ""))
 	if err != nil || !strings.Contains(got, "\nMeaning:\n  a \\u{0020}\n    b\n") {
 		t.Errorf("trailing and leading spaces: %q, %v", got, err)
 	}
@@ -80,7 +80,7 @@ func TestReviewTextBounds(t *testing.T) {
 	// "\nExample: (not given)" (21), "\nConcept ID: (not given)" (24), "\nContexts: (not given)" (22): 111 bytes and
 	// the meaning.
 	for n, wantErr := range map[int]error{8_192 - 111: nil, 8_193 - 111: runatal.ErrInvalidInput} {
-		got, err := reviewText(proposal(runatal.EditionInternal, "t", strings.Repeat("m", n), "", ""))
+		got, err := ReviewText(proposal(runatal.EditionInternal, "t", strings.Repeat("m", n), "", ""))
 		if err != wantErr || err == nil && len(got) != 8_192 || err != nil && got != "" {
 			t.Errorf("a meaning of %d bytes: %d bytes, %v; want error %v", n, len(got), err, wantErr)
 		}
@@ -93,7 +93,7 @@ func TestReviewTextBounds(t *testing.T) {
 	}
 	s := proposal(runatal.EditionInternal, strings.Repeat("å", 128), strings.Repeat("€", 682)+"aa", strings.Repeat("€", 1365)+"a",
 		strings.Repeat("c", 512), ctx...)
-	got, err := reviewText(s)
+	got, err := ReviewText(s)
 	if err != nil || len(got) != 7_528 {
 		t.Errorf("every field at its limit: %d bytes, %v; want 7,528", len(got), err)
 	}
@@ -116,7 +116,7 @@ func TestReviewTextFaithful(t *testing.T) {
 				contexts = []string{v, "mode-rail"}
 			}
 			s := proposal(e, term, v, values[(i+3)%len(values)], values[(i+5)%len(values)], contexts...)
-			text, err := reviewText(s)
+			text, err := ReviewText(s)
 			if err != nil {
 				t.Fatalf("%+q: %v", v, err)
 			}
@@ -234,7 +234,7 @@ func unescape(line string) (string, error) {
 // reviewLabels is a partner review text with neutral values: its fixed labels name nothing internal.
 func reviewLabels(t *testing.T) string {
 	t.Helper()
-	text, err := reviewText(proposal(runatal.EditionPartner, "x", "x", "x", "x", "x"))
+	text, err := ReviewText(proposal(runatal.EditionPartner, "x", "x", "x", "x", "x"))
 	if err != nil {
 		t.Fatal(err)
 	}

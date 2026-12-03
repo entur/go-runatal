@@ -52,6 +52,14 @@ const (
 		"with the same text and fields. If this continues, tell your contact at Entur."
 )
 
+// The fallback with Options.StageSuggestion (doc/contract.adoc, "Approval in a host page").
+const (
+	contractStagingFallbackInternal = "No approval link could be given. Nothing is submitted until the user approves the exact text in " +
+		"the browser. Retry only if the user asks. If this continues, contact the team that runs this service."
+	contractStagingFallbackPartner = "No approval link could be given. Nothing is submitted until the user approves the exact text in " +
+		"the browser. Retry only if the user asks. If this continues, tell your contact at Entur."
+)
+
 func contractFallback(v runatal.View) string {
 	if v == runatal.PartnerView {
 		return contractFallbackPartner
@@ -153,23 +161,6 @@ func (k *sink) save(_ context.Context, s runatal.Suggestion) error {
 	return nil
 }
 
-// receiptOf decodes a successful write's envelope.
-func receiptOf(t testing.TB, res *mcp.CallToolResult) (string, receipt) {
-	t.Helper()
-	raw, err := json.Marshal(res.StructuredContent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var env struct {
-		EventID       string  `json:"event_id"`
-		UntrustedData receipt `json:"untrusted_data"`
-	}
-	if err := json.Unmarshal(raw, &env); err != nil {
-		t.Fatal(err)
-	}
-	return env.EventID, env.UntrustedData
-}
-
 // review is the review text of a proposal, written out by hand from doc/contract.adoc, "Review text": the queue line,
 // then each field's label line and its indented lines, or "(not given)" on the label line.
 func review(e runatal.Edition, lines ...string) string {
@@ -208,7 +199,7 @@ func TestSuggestionTool(t *testing.T) {
 				want := prepared(in).ID
 				return func(t testing.TB, res *mcp.CallToolResult) {
 					t.Helper()
-					id, got := receiptOf(t, res)
+					id, got := payloadOf[receipt](t, res)
 					if id != packagetest.EventID || got != (receipt{Status: "received", SuggestionID: want}) {
 						t.Errorf("receipt %q %+v, want the ID %s", id, got, want)
 					}
@@ -387,6 +378,9 @@ func TestPrepareDeterministic(t *testing.T) {
 	if !bytes.Equal(second.Canonical, saved.Canonical()) {
 		t.Errorf("Canonical is not the committed record's")
 	}
+	if text, err := ReviewText(saved); err != nil || text != first.Text {
+		t.Errorf("ReviewText of the committed record is %q (%v), want the approved text", text, err)
+	}
 }
 
 // classed is a preparer that always fails with err.
@@ -437,6 +431,9 @@ func TestSuggestionPackage(t *testing.T) {
 	p, err = Package(own, runatal.InternalView, Options{SaveSuggestion: save})
 	if err != nil || len(p.Tools) != 2 {
 		t.Fatalf("with SaveSuggestion: %d tools, %v", len(p.Tools), err)
+	}
+	if _, err := Package(own, runatal.InternalView, Options{SaveSuggestion: save, StageSuggestion: (&stager{}).stage}); err == nil {
+		t.Error("SaveSuggestion and StageSuggestion together: no error")
 	}
 }
 
@@ -536,13 +533,15 @@ func TestSuggestionWording(t *testing.T) {
 	for got, want := range map[string]string{
 		suggestionUnavailableText: contractUnavailable, suggestionInvalidText: contractInvalid, notSavedText: contractNotSaved,
 		unknownOutcomeText: contractUnknownOutcome, suggestionWordingFor(runatal.InternalView, "").fallback: contractFallbackInternal,
-		partnerSuggestionFallback: contractFallbackPartner,
+		partnerSuggestionFallback: contractFallbackPartner, stagingWordingFor(runatal.InternalView, "").fallback: contractStagingFallbackInternal,
+		partnerStagingFallback: contractStagingFallbackPartner,
 	} {
 		if got != want {
 			t.Errorf("literal %q, want %q", got, want)
 		}
 	}
-	for name, s := range map[string]string{"internal": internalSuggestionShort, "partner": partnerSuggestionShort} {
+	for name, s := range map[string]string{"internal": internalSuggestionShort, "partner": partnerSuggestionShort,
+		"internal staging": internalStagingShort, "partner staging": partnerStagingShort} {
 		if n := utf8.RuneCountInString(s); n > 1_024 {
 			t.Errorf("%s short description has %d code points, the M365 limit is 1,024", name, n)
 		}
@@ -566,6 +565,8 @@ func TestSuggestionWording(t *testing.T) {
 		"short description": partnerSuggestionShort, "fallback": partnerSuggestionFallback,
 		"unavailable": suggestionUnavailableText, "invalid input": suggestionInvalidText, "not saved": notSavedText,
 		"unknown outcome": unknownOutcomeText, "review labels": reviewLabels(t),
+		"staging description": partnerStagingDescription, "staging short description": partnerStagingShort,
+		"staging fallback": partnerStagingFallback, "staging output schema": schemaText(t, jsonschema.For[approval]),
 		"input schema": schemaText(t, jsonschema.For[suggestionInput]), "output schema": schemaText(t, jsonschema.For[receipt])}
 	// Perspective and context IDs, as TestWording checks, and the compound concept IDs.
 	checkPartnerText(t, partner, internalFixtureIDs(t, true))
@@ -625,4 +626,114 @@ func (f fixedID) PrepareSuggestion(in runatal.SuggestionInput, at time.Time) (ru
 	s, err := f.store.PrepareSuggestion(in, at)
 	s.ID = f.id
 	return s, err
+}
+
+// stager is a fake host draft store that records every record. "feil" stands for a staging error that wraps a class
+// the package also summarises; any other term is staged.
+type stager struct {
+	mu    sync.Mutex
+	calls []runatal.Suggestion
+}
+
+func (g *stager) stage(_ context.Context, s runatal.Suggestion) (string, time.Time, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.calls = append(g.calls, s)
+	if s.Term == "feil" {
+		return "", time.Time{}, fmt.Errorf("draft store for %s: %w", s.Meaning, runatal.ErrUnavailable)
+	}
+	return "https://approve.example/d/abc?x=1&y=2", time.Date(2026, 12, 3, 14, 15, 0, 0, time.FixedZone("CET", 3600)), nil
+}
+
+// TestStagingTool serves the package with StageSuggestion through go-mcpkit's write runner, on both profiles: a staged
+// proposal answers exactly the host's link and expiry, the draft store receives exactly the prepared record, and each
+// failure is the contract's literal, a staging error included.
+func TestStagingTool(t *testing.T) {
+	for _, v := range views {
+		t.Run(v.String(), func(t *testing.T) {
+			own, other := fixtures(t, v)
+			g := &stager{} // shared by every package the runner builds
+			makePackage := func(tb testing.TB) mcpkit.Package {
+				p, err := Package(newWriteStore(tb, own, other, v), v, Options{StageSuggestion: g.stage})
+				if err != nil {
+					tb.Fatal(err)
+				}
+				return p
+			}
+			staged := func(t testing.TB, res *mcp.CallToolResult) {
+				t.Helper()
+				id, got := payloadOf[approval](t, res)
+				want := approval{Status: "approval_required", ApprovalURL: "https://approve.example/d/abc?x=1&y=2",
+					ExpiresAt: "2026-12-03T14:15:00+01:00"}
+				if id != packagetest.EventID || got != want {
+					t.Errorf("result %q %+v, want %+v", id, got, want)
+				}
+				if raw, err := json.Marshal(res); err != nil || strings.Contains(string(raw), "fjas") {
+					t.Errorf("the result echoes the proposal (%v): %s", err, raw)
+				}
+			}
+			fails := func(args map[string]any, literal string) packagetest.Case {
+				return packagetest.Case{Tool: SuggestionToolName, Arguments: args, WantError: true, Check: failsWith(literal)}
+			}
+			fallback := map[runatal.View]string{runatal.InternalView: contractStagingFallbackInternal,
+				runatal.PartnerView: contractStagingFallbackPartner}[v]
+			packagetest.CheckWrites(t, makePackage, []packagetest.Case{
+				{Tool: ToolName, Arguments: map[string]any{"term": "rute"}},
+				{Tool: SuggestionToolName, Arguments: map[string]any{"term": "Fjasebillett", "meaning": "En billett for fjas."}, Check: staged},
+				fails(map[string]any{"term": "fjas"}, contractInvalid),
+				fails(map[string]any{"term": "fjas", "meaning": "m", "kind": "term"}, contractInvalid),
+				fails(map[string]any{"term": "nede", "meaning": "m"}, contractUnavailable),
+				fails(map[string]any{"term": "annensteds", "meaning": "m"}, fallback),
+				fails(map[string]any{"term": "tomrom", "meaning": "m"}, fallback),
+				fails(map[string]any{"term": "utentekst", "meaning": "m"}, fallback),
+				fails(map[string]any{"term": "feil", "meaning": "m"}, fallback),
+			})
+
+			inputs := map[string]runatal.SuggestionInput{"Fjasebillett": {Term: "Fjasebillett", Meaning: "En billett for fjas."},
+				"feil": {Term: "feil", Meaning: "m"}}
+			for _, got := range g.calls {
+				want, err := own.PrepareSuggestion(inputs[got.Term], got.At)
+				if err != nil || !reflect.DeepEqual(got, want) {
+					t.Errorf("the draft store received\n%+v\nwant the prepared record\n%+v (%v)", got, want, err)
+				}
+			}
+			if !slices.ContainsFunc(g.calls, func(s runatal.Suggestion) bool { return s.Term == "Fjasebillett" }) {
+				t.Error("the draft store received no staged proposal")
+			}
+		})
+	}
+}
+
+// TestStagingLink calls the handler with the links a host may return: only an absolute https URL of at most 512
+// bytes that go-mcpkit's opaque rule leaves unchanged is shown, and anything else fails with the fallback text. A
+// staging error keeps its class for a host summary and selects no package text.
+func TestStagingLink(t *testing.T) {
+	own, _ := fixtures(t, runatal.InternalView)
+	const base = "https://approve.example/"
+	stage := func(link string, err error) *suggester {
+		return &suggester{store: own, edition: runatal.EditionInternal,
+			stage: func(context.Context, runatal.Suggestion) (string, time.Time, error) { return link, time.Now(), err }}
+	}
+	for link, ok := range map[string]bool{
+		base + "d/abc?x=1&y=2":                    true,
+		base + strings.Repeat("a", 512-len(base)): true,
+		base + strings.Repeat("a", 513-len(base)): false,
+		"http://approve.example/d":                false,
+		"/d/abc":                                  false,
+		"https:///d":                              false,
+		"https:approve.example":                   false,
+		base + "d\u202egpj.exe":                   false,
+		"":                                        false,
+	} {
+		got, err := stage(link, nil).handle(t.Context(), nil, suggestionInput{Term: "fjas", Meaning: "m"})
+		if ok && (err != nil || got.ApprovalURL != link) || !ok && err != errStaging {
+			t.Errorf("link %q: result %+v, error %v", link, got, err)
+		}
+	}
+	host := errors.New("host refusal")
+	_, err := stage("", fmt.Errorf("%w %w", host, runatal.ErrInvalidInput)).handle(t.Context(), nil,
+		suggestionInput{Term: "fjas", Meaning: "m"})
+	if !errors.Is(err, errStaging) || !errors.Is(err, host) {
+		t.Errorf("staging error %v, want errStaging and the host's class", err)
+	}
 }

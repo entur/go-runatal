@@ -3,6 +3,7 @@ package mcptool
 import (
 	"context"
 	"errors"
+	"net/url"
 	"time"
 
 	"github.com/entur/go-mcpkit"
@@ -21,6 +22,10 @@ const (
 	suggestionIDBytes = 64
 	// statusReceived is the receipt's only status: received, never accepted or published.
 	statusReceived = "received"
+	// statusApprovalRequired is the staging result's only status: nothing is submitted until the user approves.
+	statusApprovalRequired = "approval_required"
+	// maxApprovalURLBytes bounds the approval link in JSON-content bytes, and every string of the staging result.
+	maxApprovalURLBytes = 512
 )
 
 // Private failure classes of add_word_suggestion. None wraps another error, so no host or module summary can match
@@ -33,13 +38,19 @@ var (
 	errPrepareFailed = errors.New("mcptool: preparing the suggestion failed")
 	// errSuggestionID is a prepared record whose ID cannot be shown exactly; nothing reached the sink.
 	errSuggestionID = errors.New("mcptool: the prepared suggestion has no usable ID")
+	// errStaging is a link that cannot be shown or, joined with it, a StageSuggestion error: a host summary still
+	// matches the host's class, but errStaging is summarised first, so no package text after it does. Nothing is
+	// submitted without approval, so the fallback holds for every outcome.
+	errStaging = errors.New("mcptool: staging the suggestion failed")
 )
 
-// suggester is the write tool's state (its Prepare and Commit), fixed when the package is built.
+// suggester is the write tool's state, fixed when the package is built: save for Prepare and Commit, or stage for
+// Handle.
 type suggester struct {
 	store   SuggestionPreparer
 	edition runatal.Edition
 	save    func(context.Context, runatal.Suggestion) error
+	stage   func(context.Context, runatal.Suggestion) (string, time.Time, error)
 }
 
 // suggestionInput is the write tool's arguments. The kit infers the input schema from it and refuses unknown
@@ -57,6 +68,13 @@ type suggestionInput struct {
 type receipt struct {
 	Status       string `json:"status" jsonschema:"Always received: the suggestion is in the review queue, or an identical one already was. It does not mean accepted or published."`
 	SuggestionID string `json:"suggestion_id" jsonschema:"The suggestion's ID, derived from its content. Identical proposals have the same ID."`
+}
+
+// approval is the staging result, below untrusted_data. It never echoes the submitted text or snapshot data.
+type approval struct {
+	Status      string `json:"status" jsonschema:"Always approval_required: nothing is submitted until the user signs in at approval_url and approves the exact text."`
+	ApprovalURL string `json:"approval_url" jsonschema:"The link where the user approves or declines the proposal. Show it unchanged."`
+	ExpiresAt   string `json:"expires_at" jsonschema:"When the link expires, in RFC 3339."`
 }
 
 // suggestionTool declares add_word_suggestion. It declares Prepare and no Handle: the contract requires approval of
@@ -88,32 +106,9 @@ func suggestionTool(s *suggester, w wording) mcpkit.Tool {
 }
 
 // prepare returns the plan of doc/contract.adoc, "Approval". It has no effect, and it is deterministic for the same
-// proposal: the time and the hints are in neither Canonical nor Text. Every error it returns is a bare sentinel: a
-// store error is classified, never returned or wrapped.
+// proposal: the time and the hints are in neither Canonical nor Text.
 func (s *suggester) prepare(_ context.Context, in suggestionInput) (mcpkit.WritePlan[receipt], error) {
-	rec, err := s.store.PrepareSuggestion(runatal.SuggestionInput{
-		Term: in.Term, Meaning: in.Meaning, Example: in.Example, ConceptID: in.ConceptID, Contexts: in.Contexts,
-	}, time.Now())
-	switch {
-	case errors.Is(err, runatal.ErrUnavailable):
-		return mcpkit.WritePlan[receipt]{}, runatal.ErrUnavailable
-	case errors.Is(err, runatal.ErrInvalidInput):
-		return mcpkit.WritePlan[receipt]{}, runatal.ErrInvalidInput
-	case err != nil:
-		return mcpkit.WritePlan[receipt]{}, errPrepareFailed
-	}
-	if rec.Edition != s.edition {
-		return mcpkit.WritePlan[receipt]{}, errWrongEdition
-	}
-	// A host may implement SuggestionPreparer: refuse a record without the fields the contract requires.
-	if rec.Term == "" || rec.Meaning == "" && rec.Example == "" {
-		return mcpkit.WritePlan[receipt]{}, errPrepareFailed
-	}
-	id := retrieved.Opaque(rec.ID, suggestionIDBytes)
-	if id == "" {
-		return mcpkit.WritePlan[receipt]{}, errSuggestionID
-	}
-	text, err := reviewText(rec)
+	rec, text, err := s.prepared(in)
 	if err != nil {
 		return mcpkit.WritePlan[receipt]{}, err
 	}
@@ -121,17 +116,89 @@ func (s *suggester) prepare(_ context.Context, in suggestionInput) (mcpkit.Write
 		Domain:    proposalDomain + string(s.edition),
 		Canonical: rec.Canonical(),
 		Text:      text,
-		Commit:    func(ctx context.Context) (receipt, error) { return s.commit(ctx, rec, id) },
+		Commit:    func(ctx context.Context) (receipt, error) { return s.commit(ctx, rec) },
 	}, nil
 }
 
+// prepared validates in against the snapshot and returns the record, whose ID can be shown exactly, and its review
+// text. Every error it returns is a bare sentinel: a store error is classified, never returned or wrapped.
+func (s *suggester) prepared(in suggestionInput) (rec runatal.Suggestion, text string, err error) {
+	rec, err = s.store.PrepareSuggestion(runatal.SuggestionInput{
+		Term: in.Term, Meaning: in.Meaning, Example: in.Example, ConceptID: in.ConceptID, Contexts: in.Contexts,
+	}, time.Now())
+	switch {
+	case errors.Is(err, runatal.ErrUnavailable):
+		return rec, "", runatal.ErrUnavailable
+	case errors.Is(err, runatal.ErrInvalidInput):
+		return rec, "", runatal.ErrInvalidInput
+	case err != nil:
+		return rec, "", errPrepareFailed
+	}
+	if rec.Edition != s.edition {
+		return rec, "", errWrongEdition
+	}
+	// A host may implement SuggestionPreparer: refuse a record without the fields the contract requires.
+	if rec.Term == "" || rec.Meaning == "" && rec.Example == "" {
+		return rec, "", errPrepareFailed
+	}
+	if retrieved.Opaque(rec.ID, suggestionIDBytes) == "" {
+		return rec, "", errSuggestionID
+	}
+	text, err = ReviewText(rec)
+	return rec, text, err
+}
+
 // commit hands the approved record to the sink. A sink error is classified, never returned or wrapped.
-func (s *suggester) commit(ctx context.Context, rec runatal.Suggestion, id string) (receipt, error) {
+func (s *suggester) commit(ctx context.Context, rec runatal.Suggestion) (receipt, error) {
 	if err := s.save(ctx, rec); err != nil {
 		if errors.Is(err, ErrSuggestionNotSaved) {
 			return receipt{}, ErrSuggestionNotSaved
 		}
 		return receipt{}, errSaveUnknown
 	}
-	return receipt{Status: statusReceived, SuggestionID: id}, nil
+	return receipt{Status: statusReceived, SuggestionID: rec.ID}, nil
+}
+
+// stagingTool declares add_word_suggestion for approval in a host page (doc/contract.adoc, "Approval in a host
+// page"): a Handle write that only stages a draft, so the kit registers it without Approval.
+func stagingTool(s *suggester, w wording) mcpkit.Tool {
+	return mcpkit.Write(mcpkit.WriteTool[suggestionInput, approval]{
+		Tool: &mcp.Tool{
+			Name:        SuggestionToolName,
+			Title:       suggestionTitle,
+			Description: w.description,
+			// The kit derives readOnlyHint false, destructiveHint false and idempotentHint false: each call stages a new
+			// draft. Closed-world: an approved draft goes to a fixed review queue.
+			Annotations: &mcp.ToolAnnotations{OpenWorldHint: new(false)},
+		},
+		Output: output.Policy{MaxEnvelopeBytes: suggestionEnvelopeBytes, MaxStringBytes: maxApprovalURLBytes},
+		Failures: mcpkit.Failures{
+			Fallback: w.fallback,
+			Ordered: []mcpkit.Summary{
+				// First, so that no class a host error wraps selects a package text; a host summary still can.
+				{Class: errStaging, Text: w.fallback},
+				{Class: runatal.ErrUnavailable, Text: suggestionUnavailableText},
+				{Class: runatal.ErrInvalidInput, Text: suggestionInvalidText},
+				{Class: output.ErrInvalidArgument, Text: suggestionInvalidText},
+			},
+		},
+		Handle: s.handle,
+	}).WithShortDescription(w.short)
+}
+
+// handle prepares as prepare does, hands the record to the host's draft store and returns its approval link.
+func (s *suggester) handle(ctx context.Context, _ *mcp.CallToolRequest, in suggestionInput) (approval, error) {
+	rec, _, err := s.prepared(in)
+	if err != nil {
+		return approval{}, err
+	}
+	link, expires, err := s.stage(ctx, rec)
+	if err != nil {
+		return approval{}, errors.Join(errStaging, err)
+	}
+	if u, err := url.Parse(link); err != nil || retrieved.Opaque(link, maxApprovalURLBytes) == "" || u.Scheme != "https" ||
+		u.Host == "" {
+		return approval{}, errStaging
+	}
+	return approval{Status: statusApprovalRequired, ApprovalURL: link, ExpiresAt: expires.Format(time.RFC3339)}, nil
 }

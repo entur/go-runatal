@@ -1,0 +1,30 @@
+= 3. Word suggestions approved in a host page
+
+== Status
+
+Accepted, 2026-12-03. Extends ADR 0002.
+
+== Context
+
+ADR 0002 lets `add_word_suggestion` commit only after go-mcpkit's multi-round-trip approval form. Some clients, such
+as Microsoft 365 Copilot, have no form elicitation, so their users cannot submit at all. Where the form works, the
+approval is client-attested. go-mcpkit ADR 0003, as amended on 2026-12-03, lets a host-managed `Handle` write persist
+a bounded, expiring draft, provided the host commits only after it has separately authenticated the same verified
+user and that user has approved the exact content.
+
+== Decision
+
+* `Options.StageSuggestion`, exclusive with `SaveSuggestion`, declares `add_word_suggestion` as a `Handle` write that
+  only stages a draft. The handler prepares exactly as `Prepare` does. It hands the record to the host and returns
+  `approval_required` with the host's link and its expiry.
+* The host shows `ReviewText`, now exported and the same function the form mode uses, on its own signed-in page, and
+  commits that frozen record to its sink after the user's explicit approval.
+* The library validates what it can: the record, and a link that must be an absolute `https` URL of at most 512 bytes
+  shown unchanged. The host obligations in `doc/contract.adoc`, "Approval in a host page", cover the rest: same-user
+  sign-in, a one-time expiring draft with no identity beyond a keyed binding, screening, and unchanged sink rules.
+
+== Consequences
+
+* Clients without elicitation can submit. Approval comes from a host-authenticated person, not from the client.
+* Each submission needs a browser step, and the host runs a draft store, an approval page and its sign-in.
+* The form mode stays for other hosts; a package serves one mode.
