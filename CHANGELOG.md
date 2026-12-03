@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/entur/go-runatal/compare/v0.2.0...v0.3.0) (2026-12-03)
+
+
+### Features
+
+* let a host approve word suggestions on its own page ([#11](https://github.com/entur/go-runatal/issues/11)) ([1cf76f3](https://github.com/entur/go-runatal/commit/1cf76f3ab6c73eb3c7b9fb5354ad1d681656358f))
+
 ## [0.2.0](https://github.com/entur/go-runatal/compare/v0.1.0...v0.2.0) (2026-12-03)
 
 
