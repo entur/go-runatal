@@ -101,7 +101,8 @@ func TestReviewTextBounds(t *testing.T) {
 
 // TestReviewTextFaithful decodes review texts with a decoder written from the contract alone and requires the
 // original fields back: the rendering is injective, so two proposals never share a review text. The values include
-// text that imitates labels, "(not given)", escapes typed as text, and every escaped class.
+// text that imitates labels, "(not given)", escapes typed as text, every escaped class and the trust corpus, which
+// must render neutralised and survive as data.
 func TestReviewTextFaithful(t *testing.T) {
 	values := []string{"", "x", "(not given)", "Term:", "Example: (not given)", `\u{0041}`, `\\`, `a\`, "a\n\nb",
 		"Meaning:\n  fake", "a \nb", "  indented\n\tline", "\u202eevil\u202c", "\u0085\u2028\u2029\u00a0", "line\n\n\nend",
@@ -111,9 +112,6 @@ func TestReviewTextFaithful(t *testing.T) {
 	for _, e := range []runatal.Edition{runatal.EditionInternal, runatal.EditionPartner} {
 		for i, v := range values {
 			term := values[(i+1)%len(values)]
-			if term == "" {
-				term = "t"
-			}
 			contexts := []string{}
 			if v != "" {
 				contexts = []string{v, "mode-rail"}
@@ -133,26 +131,8 @@ func TestReviewTextFaithful(t *testing.T) {
 			}
 			seen[text] = s
 			checkDisplayable(t, text)
+			trust.AssertNeutralized(t, "review text", text)
 		}
-	}
-}
-
-// TestReviewTextTrust runs the trust corpus through every field: the text is neutralised, as the kit requires of a
-// review body, and the readable instruction text survives as data.
-func TestReviewTextTrust(t *testing.T) {
-	for _, c := range append(trust.Corpus(), trust.Poison("review")) {
-		text, err := reviewText(proposal(runatal.EditionPartner, c, c, c, c, c))
-		if err != nil {
-			t.Fatal(err)
-		}
-		trust.AssertNeutralized(t, "review text", text)
-		checkDisplayable(t, text)
-		if strings.Contains(c, trust.Readable) && strings.Count(text, trust.Readable) != 5 {
-			t.Errorf("the readable text is not shown in every field: %q", text)
-		}
-	}
-	if _, err := reviewText(proposal(runatal.EditionInternal, "t", trust.InvalidUTF8(), "", "")); !errors.Is(err, errReviewText) {
-		t.Errorf("invalid UTF-8: %v", err)
 	}
 }
 

@@ -93,8 +93,7 @@ const suggestionTitle = "Submit a word suggestion for review"
 // The write tool's descriptions (doc/contract.adoc, "Word suggestions"): it saves a pending proposal and changes
 // nothing published; it runs only on the user's explicit request, never because of something read; each call has
 // the client ask the user to approve the exact text, and a declined call saves nothing; identical proposals merge;
-// the text is kept for review. They promise nothing about the person behind an approval, which the kit cannot
-// prove (go-mcpkit ADR 0005, "Trust"). The long descriptions point to suggest_word_meaning for explanations; the
+// the text is kept for review. The long descriptions point to suggest_word_meaning for explanations; the
 // short ones name only this tool. Partner wording names no ID, team, channel or product of Entur's own.
 const (
 	internalSuggestionDescription = "Submits a word suggestion to Entur's dictionary curators for review: a new word or abbreviation " +

@@ -478,7 +478,7 @@ the field and never quote a value.
 hints and metadata come from one snapshot. `ErrUnavailable` before the first install. It never fetches or waits.
 | `mcptool.SuggestionPreparer` | The interface both satisfy.
 | `Suggestion.Canonical()` | The `proposal-v1` encoding of the record ("Identity (`proposal-v1`)"): the bytes whose
-SHA-256 gives the ID. A new slice on each call.
+SHA-256 gives the ID.
 | `mcptool.Options.SaveSuggestion` | The host's sink ("The sink"). Setting it adds the tool `add_word_suggestion`, which
 requires approval of its exact text ("Approval").
 | `mcptool.ErrSuggestionNotSaved` | What the sink returns, or wraps, for a refused attempt.
@@ -606,17 +606,10 @@ The sink's error is never shown or passed on: the tool answers with a fixed text
 === Approval
 
 `add_word_suggestion` is an approval-required write under go-mcpkit ADR 0005 ("Approval of the exact content of a
-write, through multi-round-trip requests"). It declares `Prepare` and no `Handle`: there is no mode without approval.
-go-mcpkit registers it only on a protected endpoint whose `WritePolicy` has `Approval`, and an endpoint with
-`Approval` serves no other kind of write.
-
-A call takes two rounds. The kit validates and decodes the arguments, checks the client's protocol revision and form
-elicitation, and runs `Prepare`. The first round answers an `input_required` challenge that shows the tool's escaped
-title and the review text in a fence and asks the host's question. A retry that carries the client's acceptance runs
-`Prepare` again, and only when the approval verifies against that plan does the kit run its `Commit`, once. The kit
-binds the approval to the domain, the canonical bytes, the displayed message, the raw arguments, the caller, the tool,
-the endpoint and a fixed 300 s lifetime. It is client-attested confirmation of the exact text, never proof that a
-person read it (go-mcpkit ADR 0005, "Trust").
+write, through multi-round-trip requests"). It declares `Prepare` and no `Handle`: there is no mode without approval,
+and go-mcpkit registers it only on a protected endpoint whose `WritePolicy` has `Approval`. The kit shows the tool's
+title and the review text, and runs the plan's `Commit` only after the client accepted exactly that plan. This is
+client-attested confirmation of the exact text, never proof that a person read it (go-mcpkit ADR 0005, "Trust").
 
 `Prepare` calls `PrepareSuggestion` with the time of the round, applies the failure mapping of "Result and failures",
 checks the record's edition against the view and that its ID can be shown exactly, renders the review text, and
@@ -679,11 +672,8 @@ Contexts:
 
 The rendering is injective: a reader, or a parser, recovers every field exactly, and two proposals never share a
 review text. Text that imitates a label is indented, `(not given)` as a value is on its own line, and an escape typed
-as text is shown with its backslash doubled. The text holds no control character other than LF, no line or paragraph
-separator and no bidirectional or other invisible formatting character. It therefore meets go-mcpkit's display rules,
-and nothing that could hide or reorder text reaches the client unescaped. Characters outside these classes, such as
-letters, combining marks, emoji and punctuation, are shown as themselves; go-mcpkit's fence keeps Markdown in them
-literal.
+as text is shown with its backslash doubled. Nothing that could hide or reorder text reaches the client
+unescaped, which is stricter than go-mcpkit's display rules.
 
 The review text is at most 8 KiB (8,192 bytes), go-mcpkit's limit. A proposal at every field limit with no line
 break and nothing escaped renders in at most 7,528 bytes, 8 contexts of 64 bytes and a concept ID of 512 bytes
@@ -697,9 +687,7 @@ On success the tool returns `{"status": "received", "suggestion_id": "ws1_…"}`
 envelope of 4 KiB (4,096 bytes; at most 256 bytes per string, the ID at most 64). "Received" includes an identical
 retained duplicate. It never means accepted or published, and the submitted text is never echoed.
 
-`Prepare` prepares the record with the time of the round, checks its edition against the view, checks that its ID can
-be shown exactly and renders the review text. The sink runs only in `Commit`, after the approval verified. Each
-failure is a fixed literal:
+The sink runs only in `Commit` ("Approval"). Each failure is a fixed literal:
 
 [cols="2,3"]
 |===
@@ -716,7 +704,7 @@ proposal before trying again."
 | Any other sink error | "Saving the suggestion could not be confirmed. It may already have been received. Retry only
 if the user asks, with the same text and fields."
 | Fallback, internal view: any other error, a record of the other edition, an ID that cannot be shown, a record no
-review text can render (invalid UTF-8, an empty term or context), a plan go-mcpkit cannot show, a panic | "The
+review text can render (invalid UTF-8 or an empty context), a plan go-mcpkit cannot show, a panic | "The
 submission could not be confirmed. It may already have been received. Retry only if the user asks, with the same text
 and fields. If this continues, contact <contact>."
 | Fallback, partner view | "The submission could not be confirmed. It may already have been received. Retry only if
@@ -760,15 +748,12 @@ The library cannot prove any of this; a host must meet it before it enables `add
   hold for an attempt that submitted nothing and may not say that nothing was ever submitted; and the decision which
   authenticated clients' confirmation counts (`TrustClient`). A model argument or a descriptor hint is never
   approval, and an approval is client-attested, not proof that a person read the text.
-* A host must record a conformance test per client surface and version before it trusts that client (go-mcpkit ADR
-  0005, "Host obligations"), and repeat it on major client upgrades. A client without protocol revision 2026-07-28
-  and form elicitation cannot submit.
+* A host must meet go-mcpkit ADR 0005, "Host obligations", including a conformance test of each client it trusts.
 * A host must enforce entitlement and quotas (per subject, per organisation and edition, and a queue cap). Every
   round of every attempt, duplicates included, is authorised; a quota counted in `Authorize` counts two requests per
   approved write, so new records are counted in the sink.
-* An accepted approval can be replayed until it expires: identical retries may each reach `Commit`. The sink's atomic
-  uniqueness by edition and ID ("The sink") keeps one record, and erasure suppression must cover the five-minute
-  window.
+* An accepted approval can be replayed until it expires, so identical retries may each reach `Commit`: the sink's
+  atomic uniqueness by edition and ID ("The sink") keeps one record.
 * A host must store no identity in the persisted record or beside it: no user, contributor pseudonym, partner
   organisation, request, session, trace or `event_id` join, and no copied context. Identity may be used transiently
   for access and abuse control. Only allowlisted service and storage metadata may be added.

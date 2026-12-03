@@ -66,9 +66,7 @@ A partner host uses `runatal.PartnerView` and a source for the partner edition. 
 
 A lookup that finds nothing returns `Missing: true`. The tool builds the record with `runatal.NewMiss` and hands it to `Options.OnMiss` with the call's context. The record never holds the phrase the word appeared in and no user identity.
 
-With `Options.SaveSuggestion`, the package also declares `add_word_suggestion` ("Submit a word suggestion for review"): a new word with its meaning, another meaning of a known word, or an example. It validates the proposal against the installed snapshot, has the client ask the user to approve the exact text, and only then hands the identity-free `runatal.Suggestion` to the host's sink; nothing is published and no weight changes.
-
-The write requires approval ([go-mcpkit ADR 0005](https://github.com/entur/go-mcpkit/blob/main/doc/adr/0005-write-approval.adoc)): it declares `Prepare`, so go-mcpkit registers it only on a `Protected` endpoint whose `mcpkit.WritePolicy` has `Approval`, with `HostPolicy{AllowWrites: true}` and the host's texts for the three approval refusals. The client sees the tool's title and a review text that shows the target queue and every field of the proposal, with invisible and reordering characters escaped (`\u{202E}`). Only clients with MCP revision 2026-07-28 and form elicitation can approve; the approval is client-attested, not proof that a person read the text.
+With `Options.SaveSuggestion`, the package also declares `add_word_suggestion` ("Submit a word suggestion for review"): a new word with its meaning, another meaning of a known word, or an example. It validates the proposal against the installed snapshot, has the client ask the user to approve the exact text ([go-mcpkit ADR 0005](https://github.com/entur/go-mcpkit/blob/main/doc/adr/0005-write-approval.adoc)), and only then hands the identity-free `runatal.Suggestion` to the host's sink; nothing is published and no weight changes. Serve it on a `Protected` endpoint whose write policy has `Approval`:
 
 ```go
 ep, err := b.Endpoint("suggestions", mcpkit.EndpointOptions{

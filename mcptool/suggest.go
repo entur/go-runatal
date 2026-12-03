@@ -58,9 +58,8 @@ type receipt struct {
 	SuggestionID string `json:"suggestion_id" jsonschema:"The suggestion's ID, derived from its content. Identical proposals have the same ID."`
 }
 
-// suggestionTool declares add_word_suggestion. It is approval-only (go-mcpkit ADR 0005): it declares Prepare and no
-// Handle, so it registers only on an endpoint whose WritePolicy has Approval, and every call commits only after the
-// client approved the exact review text.
+// suggestionTool declares add_word_suggestion. It declares Prepare and no Handle: the contract requires approval of
+// the exact text (doc/contract.adoc, "Approval").
 func suggestionTool(s *suggester, w wording) mcpkit.Tool {
 	return mcpkit.Write(mcpkit.WriteTool[suggestionInput, receipt]{
 		Tool: &mcp.Tool{
@@ -87,12 +86,9 @@ func suggestionTool(s *suggester, w wording) mcpkit.Tool {
 	}).WithShortDescription(w.short)
 }
 
-// prepare validates and canonicalises the proposal against one installed snapshot, checks its edition and ID, and
-// returns the plan the client approves: the proposal-v1 encoding, its review text and the commit of exactly this
-// record. It has no effect: the sink runs only in Commit. It is deterministic for the same proposal: the call's time
-// and the hints are stored in the record but are in neither Canonical nor Text, so a refresh that changes only a
-// hint keeps the approval. Every error it returns is a bare sentinel: a store error is classified, never returned
-// or wrapped.
+// prepare returns the plan of doc/contract.adoc, "Approval". It has no effect, and it is deterministic for the same
+// proposal: the time and the hints are in neither Canonical nor Text. Every error it returns is a bare sentinel: a
+// store error is classified, never returned or wrapped.
 func (s *suggester) prepare(_ context.Context, in suggestionInput) (mcpkit.WritePlan[receipt], error) {
 	rec, err := s.store.PrepareSuggestion(runatal.SuggestionInput{
 		Term: in.Term, Meaning: in.Meaning, Example: in.Example, ConceptID: in.ConceptID, Contexts: in.Contexts,

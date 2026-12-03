@@ -2,6 +2,7 @@ package mcptool
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode"
@@ -26,28 +27,15 @@ const (
 	notGiven = "(not given)"
 )
 
-// errReviewText is a prepared record that no review text can render faithfully: a field that is not valid UTF-8, an
-// empty term or an empty context. PrepareSuggestion never returns one; nothing reached the sink.
+// errReviewText is a prepared record that no review text can render faithfully: a field that is not valid UTF-8, or
+// an empty context (which would read as no contexts). PrepareSuggestion never returns one, but a host may implement
+// SuggestionPreparer; nothing reached the sink.
 var errReviewText = errors.New("mcptool: the prepared suggestion cannot be rendered for review")
 
-// reviewText renders the canonical proposal of s and its target queue for approval, in a fixed field order with
-// fixed English labels. It renders every field of Suggestion.Canonical and nothing else: no hint, time or snapshot
-// metadata. It returns runatal.ErrInvalidInput, never a truncated text, when the text would exceed
-// maxReviewTextBytes, and errReviewText for a record PrepareSuggestion cannot return (errReviewText).
-//
-//	Review queue: <edition>
-//	Term:
-//	  <term>
-//	Meaning:
-//	  <each line of the meaning; an empty line stays empty>
-//	Example: (not given)
-//	Concept ID: (not given)
-//	Contexts:
-//	  <one context per line>
-//
-// Characters that could hide or reorder text are shown as escapes (reviewRune).
+// reviewText renders the edition and the canonical fields of s in the format of doc/contract.adoc, "Review text". It
+// returns runatal.ErrInvalidInput, never a truncated text, when the text would exceed maxReviewTextBytes.
 func reviewText(s runatal.Suggestion) (string, error) {
-	if s.Term == "" || slices.Contains(s.Contexts, "") {
+	if slices.Contains(s.Contexts, "") {
 		return "", errReviewText
 	}
 	for _, v := range append([]string{string(s.Edition), s.Term, s.Meaning, s.Example, s.ConceptID}, s.Contexts...) {
@@ -56,8 +44,7 @@ func reviewText(s runatal.Suggestion) (string, error) {
 		}
 	}
 	var b strings.Builder
-	b.WriteString("Review queue: ")
-	writeEscaped(&b, string(s.Edition))
+	b.WriteString("Review queue: " + string(s.Edition)) // the view's edition, checked by prepare
 	reviewField(&b, "Term", strings.Split(s.Term, "\n"))
 	reviewField(&b, "Meaning", strings.Split(s.Meaning, "\n"))
 	reviewField(&b, "Example", strings.Split(s.Example, "\n"))
@@ -96,20 +83,7 @@ func writeEscaped(b *strings.Builder, line string) {
 		case r == '\\':
 			b.WriteString(`\\`)
 		case r == ' ' && i == len(line)-1, reviewRune(r):
-			const (
-				digits    = "0123456789ABCDEF"
-				minDigits = 4
-				digitBits = 4
-			)
-			n := minDigits
-			for r>>(digitBits*n) != 0 {
-				n++
-			}
-			b.WriteString(`\u{`)
-			for j := n - 1; j >= 0; j-- {
-				b.WriteByte(digits[r>>(digitBits*j)&0xf])
-			}
-			b.WriteByte('}')
+			fmt.Fprintf(b, `\u{%04X}`, r)
 		default:
 			b.WriteRune(r)
 		}

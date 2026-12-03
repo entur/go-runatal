@@ -20,6 +20,7 @@ var allowedImports = []string{
 	"context",
 	"encoding/json",
 	"errors",
+	"fmt",
 	"reflect",
 	"slices",
 	"strings",
