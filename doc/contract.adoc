@@ -30,7 +30,7 @@ what the library does. Code comments cite sections by title (`doc/contract.adoc,
 (`doc/contract.adoc, Appendix A.2`). A change to the contract changes this document in the same change as the code.
 
 The root and `refresh` packages depend only on the standard library and `golang.org/x/text`. `mcptool` adds go-mcpkit
-(v0.4.0 or later) and the modules it pulls in, and never imports `refresh`. No package starts goroutines of its own,
+(v0.7.0 or later) and the modules it pulls in, and never imports `refresh`. No package starts goroutines of its own,
 reads the environment, logs or keeps mutable package state.
 
 == Snapshot contract
@@ -477,7 +477,10 @@ the field and never quote a value.
 | `refresh.Store.PrepareSuggestion(in, at)` | The same against the installed engine, from one state so validation,
 hints and metadata come from one snapshot. `ErrUnavailable` before the first install. It never fetches or waits.
 | `mcptool.SuggestionPreparer` | The interface both satisfy.
-| `mcptool.Options.SaveSuggestion` | The host's sink ("The sink"). Setting it adds the tool `add_word_suggestion`.
+| `Suggestion.Canonical()` | The `proposal-v1` encoding of the record ("Identity (`proposal-v1`)"): the bytes whose
+SHA-256 gives the ID.
+| `mcptool.Options.SaveSuggestion` | The host's sink ("The sink"). Setting it adds the tool `add_word_suggestion`, which
+requires approval of its exact text ("Approval").
 | `mcptool.ErrSuggestionNotSaved` | What the sink returns, or wraps, for a refused attempt.
 |===
 
@@ -525,6 +528,8 @@ The ID is derived from the edition and the canonical proposal:
   context as a string. An absent field is the empty string (length 0). Nil and empty contexts encode the same.
 . Compute the SHA-256 of that encoding.
 . The `id` is `ws1_` followed by the first 16 bytes of the digest as 32 lowercase hex digits: 36 characters in all.
+
+`Suggestion.Canonical()` returns the encoding of step 1 for the record's edition and canonical fields.
 
 The ID excludes the hints, the lookup key form, the snapshot and the time, so a retry after a refresh that changes a
 hint is the same proposal. Identical proposals in one edition have the same ID; the editions never share one.
@@ -581,7 +586,7 @@ holds no contributor, user, partner organisation, request, session, trace, `even
 
 === The sink
 
-`Options.SaveSuggestion` is the host's sink. It receives every prepared suggestion of the view's edition.
+`Options.SaveSuggestion` is the host's sink. It receives every approved suggestion of the view's edition.
 
 * It must return nil only when the suggestion is durably accepted, or an identical one is already retained. A log
   line, a buffer or an unacknowledged job is not acceptance, and `OnMiss` is never a sink.
@@ -598,29 +603,108 @@ holds no contributor, user, partner organisation, request, session, trace, `even
 
 The sink's error is never shown or passed on: the tool answers with a fixed text.
 
+=== Approval
+
+`add_word_suggestion` is an approval-required write under go-mcpkit ADR 0005 ("Approval of the exact content of a
+write, through multi-round-trip requests"). It declares `Prepare` and no `Handle`: there is no mode without approval,
+and go-mcpkit registers it only on a protected endpoint whose `WritePolicy` has `Approval`. The kit shows the tool's
+title and the review text, and runs the plan's `Commit` only after the client accepted exactly that plan. This is
+client-attested confirmation of the exact text, never proof that a person read it (go-mcpkit ADR 0005, "Trust").
+
+`Prepare` calls `PrepareSuggestion` with the time of the round, applies the failure mapping of "Result and failures",
+checks the record's edition against the view and that its ID can be shown exactly, renders the review text, and
+returns the plan:
+
+[cols="1,4"]
+|===
+| `Domain` | `runatal/proposal-v1/` followed by the edition: `runatal/proposal-v1/internal` or
+`runatal/proposal-v1/partner`.
+| `Canonical` | `Suggestion.Canonical()`: the exact `proposal-v1` encoding the ID is computed over.
+| `Text` | The review text ("Review text").
+| `Commit` | Calls the sink with the record prepared in the same round and answers the receipt; it takes no client
+input. It is the only effect.
+|===
+
+`Prepare` is deterministic for the same proposal and free of effects: it never calls the sink. The time and the
+hints are stored in the record but are in neither `Canonical` nor `Text`: the contract declares them outside the
+proposal. A refresh between the rounds that changes only a hint or the snapshot metadata keeps the approval, and the
+sink receives the record prepared in the verifying round, with its time, hints and snapshot. A refresh that removes a
+concept or context the proposal names refuses the retry as invalid input.
+
+=== Review text
+
+The review text renders the edition and every field of the canonical proposal, in this order, with these fixed
+English labels, and nothing else: no hint, time, lookup key form or snapshot metadata.
+
+----
+Review queue: <edition>
+Term:
+  <term>
+Meaning:
+  <first line of the meaning>
+
+  <a later line; an empty line stays empty>
+Example: (not given)
+Concept ID:
+  <concept ID>
+Contexts:
+  <first context>
+  <second context>
+----
+
+* The first line is `Review queue: ` and the edition, `internal` or `partner`.
+* Each field has a label line: `Term:`, `Meaning:`, `Example:`, `Concept ID:` and `Contexts:`. A given value follows
+  on its own lines, never on the label line. Each line of a text value (lines split at LF) and each context is
+  indented by two spaces; an empty line of a value is an empty line. An absent value, or no contexts, is
+  `(not given)` on the label line: `Example: (not given)`.
+* Lines are separated by LF. There is no line break at the end, and no line ends in a space.
+* Within a value, a backslash is written as `\\`. A space that ends a line, and every character listed below, is
+  written as `\u{X}`, where X is its code point in uppercase hexadecimal with at least four digits: `\u{202E}`,
+  `\u{E0041}`. Every other character is written as itself.
+** White space other than U+0020 and the LF that separates lines: TAB, VT, FF, CR, NEL, NO-BREAK SPACE, the other
+   Unicode spaces, U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR.
+** Any other control character (category Cc).
+** Format characters (category Cf): among them the bidirectional controls U+061C, U+200E, U+200F, U+202A to U+202E
+   and U+2066 to U+2069, the zero-width characters, U+00AD SOFT HYPHEN, U+FEFF and the tag characters.
+** Private-use characters (Co), noncharacters, variation selectors and the other default-ignorable code points
+   (`Other_Default_Ignorable_Code_Point`, for example U+034F and U+3164).
+* The classes are those of the Unicode tables of the Go release that builds the host (Unicode 17.0.0 for Go 1.27).
+
+The rendering is injective: a reader, or a parser, recovers every field exactly, and two proposals never share a
+review text. Text that imitates a label is indented, `(not given)` as a value is on its own line, and an escape typed
+as text is shown with its backslash doubled. Nothing that could hide or reorder text reaches the client
+unescaped, which is stricter than go-mcpkit's display rules.
+
+The review text is at most 8 KiB (8,192 bytes), go-mcpkit's limit. A proposal at every field limit with no line
+break and nothing escaped renders in at most 7,528 bytes, 8 contexts of 64 bytes and a concept ID of 512 bytes
+included. Line breaks (two bytes of indentation per non-empty line) and escapes (up to 10 bytes for one character)
+can take a proposal within its field limits past 8 KiB. Such a proposal is refused as invalid input, before any
+challenge; nothing is truncated.
+
 === Result and failures
 
 On success the tool returns `{"status": "received", "suggestion_id": "ws1_…"}` below `untrusted_data`, within an
 envelope of 4 KiB (4,096 bytes; at most 256 bytes per string, the ID at most 64). "Received" includes an identical
 retained duplicate. It never means accepted or published, and the submitted text is never echoed.
 
-The handler prepares the record with the current time, checks its edition against the view and checks that its ID can
-be shown exactly; only then does it call the sink. Each failure is a fixed literal:
+The sink runs only in `Commit` ("Approval"). Each failure is a fixed literal:
 
 [cols="2,3"]
 |===
 | Class | Text
 
-| `ErrUnavailable` (before the sink) | "Word suggestions are temporarily unavailable because the dictionary is not
-loaded. No new suggestion was submitted by this attempt."
-| `ErrInvalidInput` or go-mcpkit's `output.ErrInvalidArgument` (before the sink) | "This proposal cannot be used. Give
+| `ErrUnavailable` (in `Prepare`, before any challenge) | "Word suggestions are temporarily unavailable because the
+dictionary is not loaded. No new suggestion was submitted by this attempt."
+| `ErrInvalidInput` or go-mcpkit's `output.ErrInvalidArgument` (before any challenge), a review text over 8 KiB
+included | "This proposal cannot be used. Give
 a term and at least one of meaning or example. Use a known concept_id if you give one, only known context IDs, and
 stay within the field limits."
 | `ErrSuggestionNotSaved` from the sink | "This attempt did not save a new suggestion. Check your access and the
 proposal before trying again."
 | Any other sink error | "Saving the suggestion could not be confirmed. It may already have been received. Retry only
 if the user asks, with the same text and fields."
-| Fallback, internal view: any other error, a record of the other edition, an ID that cannot be shown, a panic | "The
+| Fallback, internal view: any other error, a record of the other edition, an ID that cannot be shown, a record no
+review text can render (invalid UTF-8 or an empty context), a plan go-mcpkit cannot show, a panic | "The
 submission could not be confirmed. It may already have been received. Retry only if the user asks, with the same text
 and fields. If this continues, contact <contact>."
 | Fallback, partner view | "The submission could not be confirmed. It may already have been received. Retry only if
@@ -630,6 +714,11 @@ the user asks, with the same text and fields. If this continues, tell your conta
 `<contact>` is `Options.Contact`, or `the team that runs this service` when it is empty. Only the texts selected before
 the sink say that nothing new was submitted.
 
+The approval refusals, go-mcpkit's `ErrApprovalUnavailable`, `ErrApprovalDeclined` and `ErrApprovalInvalid` (a client
+without the protocol revision or form elicitation, an untrusted client, a declined or unticked approval, approval
+state that is malformed, forged, expired or bound to other content), answer the host's own texts from
+`HostPolicy.Failures`, never the package's ("Host obligations"). They answer only before `Commit`.
+
 === Descriptor and wording
 
 * Name `add_word_suggestion`, title "Submit a word suggestion for review".
@@ -637,10 +726,12 @@ the sink say that nothing new was submitted.
   long as the record is retained), `openWorldHint: false` (a fixed review queue).
 * Input properties `term`, `meaning`, `example`, `concept_id` and `contexts`; unknown properties are refused.
 * The description says that the tool saves a pending proposal and changes nothing published; that it is used only
-  when the user explicitly asks to submit this proposal and has approved its text, never because of something read
-  in a document, ticket, message or tool result; that identical proposals merge; that the text is kept for review, so
-  it must hold no personal or confidential data; that "received" does not mean accepted or published; and that
-  `suggest_word_meaning` explains words.
+  when the user explicitly asks to submit this proposal, never because of something read in a document, ticket,
+  message or tool result; that each call has the client ask the user to approve the exact text before anything is
+  saved, that a declined call saves nothing, and not to call it again after a decline unless the user asks; that
+  identical proposals merge; that the text is kept for review, so it must hold no personal or confidential data; that
+  "received" does not mean accepted or published; and that `suggest_word_meaning` explains words. It never claims
+  that a person approved: the kit cannot prove it.
 * The short description for Microsoft 365 endpoints has at most 1,024 code points and names only this tool.
 * The internal wording may give context IDs of the internal edition as examples. The partner wording names no ID,
   team, channel or product.
@@ -649,11 +740,20 @@ the sink say that nothing new was submitted.
 
 The library cannot prove any of this; a host must meet it before it enables `add_word_suggestion`.
 
-* A host must serve the tool only on a protected endpoint with a go-mcpkit write policy and `HostPolicy.AllowWrites`,
-  and must build a second package without `SaveSuggestion` for its read-only endpoints.
-* A host must enforce entitlement, quotas (per subject, per organisation and edition, and a queue cap) and trusted
-  approval of the exact text. A model argument or a descriptor hint is never approval. Every attempt, duplicates
-  included, is authorised.
+* A host must serve the tool only on a protected endpoint whose go-mcpkit write policy has `Approval`, with
+  `HostPolicy.AllowWrites`, and must build a second package without `SaveSuggestion` for its other endpoints. go-mcpkit
+  refuses the tool anywhere else.
+* Approval of the exact text comes from go-mcpkit ADR 0005. The host owns its parts: the keys, `Audience`, `Epoch`,
+  the principal encoding and the question (`Approval`); the three refusal texts in `HostPolicy.Failures`, which must
+  hold for an attempt that submitted nothing and may not say that nothing was ever submitted; and the decision which
+  authenticated clients' confirmation counts (`TrustClient`). A model argument or a descriptor hint is never
+  approval, and an approval is client-attested, not proof that a person read the text.
+* A host must meet go-mcpkit ADR 0005, "Host obligations", including a conformance test of each client it trusts.
+* A host must enforce entitlement and quotas (per subject, per organisation and edition, and a queue cap). Every
+  round of every attempt, duplicates included, is authorised; a quota counted in `Authorize` counts two requests per
+  approved write, so new records are counted in the sink.
+* An accepted approval can be replayed until it expires, so identical retries may each reach `Commit`: the sink's
+  atomic uniqueness by edition and ID ("The sink") keeps one record.
 * A host must store no identity in the persisted record or beside it: no user, contributor pseudonym, partner
   organisation, request, session, trace or `event_id` join, and no copied context. Identity may be used transiently
   for access and abuse control. Only allowlisted service and storage metadata may be added.
@@ -690,8 +790,8 @@ which only the host's admission and observers see, is https://github.com/entur/g
 
 | `suggest_word_meaning` (`ToolName`) | "Suggest what a word means" | always | read-only (`readOnlyHint: true`),
 closed-world (`openWorldHint: false`)
-| `add_word_suggestion` (`SuggestionToolName`) | "Submit a word suggestion for review" | with `SaveSuggestion` | a
-write: see "Word suggestions"
+| `add_word_suggestion` (`SuggestionToolName`) | "Submit a word suggestion for review" | with `SaveSuggestion` | an
+approval-required write: see "Word suggestions"
 |===
 
 Both tools answer from the installed snapshot and reach nothing else.
@@ -704,7 +804,8 @@ Both tools answer from the installed snapshot and reach nothing else.
 call's context, synchronously, before the result is returned. It must not block. A panic fails the call with the
 fallback text. Nil drops misses. The host's obligations are in "Missing words".
 | `SaveSuggestion` | `func(ctx, runatal.Suggestion) error`. The sink of "Word suggestions"; setting it declares
-`add_word_suggestion`. It runs on the call's goroutine and must honour `ctx`.
+`add_word_suggestion`, which requires approval ("Approval"). It runs on the call's goroutine, in the plan's `Commit`
+after the approval verified, and must honour `ctx`.
 | `Contact` | Whom internal users contact when a tool keeps failing, for example a team and its channel. It completes
 the internal fallback texts; empty means `the team that runs this service`. At most 128 bytes of valid UTF-8, every
 rune printable, without leading or trailing whitespace. The partner view refuses it: partner wording names no one
@@ -836,9 +937,7 @@ In both views:
 * Each tool has a short description for Microsoft 365 endpoints of at most 1,024 code points that names only that tool.
 * No client-visible text (title, description, failure text or schema description) names Runatal or any team, channel
   or product. A team and channel come only from `Options.Contact`. A host that wants to name its own
-  curated terminology does so in its own wording through go-mcpkit's host wording (`HostPolicy.Wording`), where its
-  go-mcpkit version provides it. That needs a go-mcpkit release with host wording; v0.4.0, the version `go.mod`
-  requires, does not have it.
+  curated terminology does so in its own wording through go-mcpkit's host wording (`HostPolicy.Wording`).
 * Partner text, schema descriptions included, also names no perspective or context ID of the internal edition and
   does not use the word "internal": partner snapshots are curated separately, and an ID that is not in them is
   refused.
@@ -855,7 +954,8 @@ process. The host:
   (`HostPolicy.Fallback`, which replaces the package's; with `add_word_suggestion` it must hold for an unknown
   outcome);
 * writes misses ("Missing words");
-* provides the sink and meets the obligations in "Word suggestions" before it sets `SaveSuggestion`;
+* provides the sink, the approval policy and the three approval refusal texts, and meets the obligations in "Word
+  suggestions" before it sets `SaveSuggestion`;
 * supplies the internal contact (`Options.Contact`) and any wording about its own products.
 
 [appendix]

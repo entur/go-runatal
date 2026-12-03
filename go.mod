@@ -3,7 +3,7 @@ module github.com/entur/go-runatal
 go 1.27.4
 
 require (
-	github.com/entur/go-mcpkit v0.4.0
+	github.com/entur/go-mcpkit v0.7.0
 	github.com/google/jsonschema-go v0.4.3
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	golang.org/x/text v0.44.0

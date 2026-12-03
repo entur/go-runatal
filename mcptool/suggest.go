@@ -28,13 +28,14 @@ const (
 var (
 	// errSaveUnknown is any sink error other than ErrSuggestionNotSaved: the suggestion may have been saved.
 	errSaveUnknown = errors.New("mcptool: saving the suggestion could not be confirmed")
-	// errPrepareFailed is a store error other than ErrUnavailable or ErrInvalidInput; nothing reached the sink.
+	// errPrepareFailed is a store error other than ErrUnavailable or ErrInvalidInput, or a prepared record without a
+	// term or without both meaning and example; nothing reached the sink.
 	errPrepareFailed = errors.New("mcptool: preparing the suggestion failed")
 	// errSuggestionID is a prepared record whose ID cannot be shown exactly; nothing reached the sink.
 	errSuggestionID = errors.New("mcptool: the prepared suggestion has no usable ID")
 )
 
-// suggester is the write handler's state, fixed when the package is built.
+// suggester is the write tool's state (its Prepare and Commit), fixed when the package is built.
 type suggester struct {
 	store   SuggestionPreparer
 	edition runatal.Edition
@@ -58,7 +59,8 @@ type receipt struct {
 	SuggestionID string `json:"suggestion_id" jsonschema:"The suggestion's ID, derived from its content. Identical proposals have the same ID."`
 }
 
-// suggestionTool declares add_word_suggestion.
+// suggestionTool declares add_word_suggestion. It declares Prepare and no Handle: the contract requires approval of
+// the exact text (doc/contract.adoc, "Approval").
 func suggestionTool(s *suggester, w wording) mcpkit.Tool {
 	return mcpkit.Write(mcpkit.WriteTool[suggestionInput, receipt]{
 		Tool: &mcp.Tool{
@@ -81,32 +83,50 @@ func suggestionTool(s *suggester, w wording) mcpkit.Tool {
 				{Class: output.ErrInvalidArgument, Text: suggestionInvalidText},
 			},
 		},
-		Handle: s.submit,
+		Prepare: s.prepare,
 	}).WithShortDescription(w.short)
 }
 
-// submit prepares the suggestion against one installed snapshot, checks its edition and ID, and only then hands it
-// to the sink. Every error it returns is a bare sentinel: a store or sink error is classified, never returned or
-// wrapped.
-func (s *suggester) submit(ctx context.Context, _ *mcp.CallToolRequest, in suggestionInput) (receipt, error) {
+// prepare returns the plan of doc/contract.adoc, "Approval". It has no effect, and it is deterministic for the same
+// proposal: the time and the hints are in neither Canonical nor Text. Every error it returns is a bare sentinel: a
+// store error is classified, never returned or wrapped.
+func (s *suggester) prepare(_ context.Context, in suggestionInput) (mcpkit.WritePlan[receipt], error) {
 	rec, err := s.store.PrepareSuggestion(runatal.SuggestionInput{
 		Term: in.Term, Meaning: in.Meaning, Example: in.Example, ConceptID: in.ConceptID, Contexts: in.Contexts,
 	}, time.Now())
 	switch {
 	case errors.Is(err, runatal.ErrUnavailable):
-		return receipt{}, runatal.ErrUnavailable
+		return mcpkit.WritePlan[receipt]{}, runatal.ErrUnavailable
 	case errors.Is(err, runatal.ErrInvalidInput):
-		return receipt{}, runatal.ErrInvalidInput
+		return mcpkit.WritePlan[receipt]{}, runatal.ErrInvalidInput
 	case err != nil:
-		return receipt{}, errPrepareFailed
+		return mcpkit.WritePlan[receipt]{}, errPrepareFailed
 	}
 	if rec.Edition != s.edition {
-		return receipt{}, errWrongEdition
+		return mcpkit.WritePlan[receipt]{}, errWrongEdition
+	}
+	// A host may implement SuggestionPreparer: refuse a record without the fields the contract requires.
+	if rec.Term == "" || rec.Meaning == "" && rec.Example == "" {
+		return mcpkit.WritePlan[receipt]{}, errPrepareFailed
 	}
 	id := retrieved.Opaque(rec.ID, suggestionIDBytes)
 	if id == "" {
-		return receipt{}, errSuggestionID
+		return mcpkit.WritePlan[receipt]{}, errSuggestionID
 	}
+	text, err := reviewText(rec)
+	if err != nil {
+		return mcpkit.WritePlan[receipt]{}, err
+	}
+	return mcpkit.WritePlan[receipt]{
+		Domain:    proposalDomain + string(s.edition),
+		Canonical: rec.Canonical(),
+		Text:      text,
+		Commit:    func(ctx context.Context) (receipt, error) { return s.commit(ctx, rec, id) },
+	}, nil
+}
+
+// commit hands the approved record to the sink. A sink error is classified, never returned or wrapped.
+func (s *suggester) commit(ctx context.Context, rec runatal.Suggestion, id string) (receipt, error) {
 	if err := s.save(ctx, rec); err != nil {
 		if errors.Is(err, ErrSuggestionNotSaved) {
 			return receipt{}, ErrSuggestionNotSaved

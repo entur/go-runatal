@@ -1,0 +1,34 @@
+= 2. Word suggestions only through approval of their exact text
+
+== Status
+
+Accepted, 2026-12-02.
+
+== Context
+
+The contract has always required trusted approval of a word suggestion's exact text, but `add_word_suggestion`
+declared go-mcpkit's `Handle`, which runs the sink as soon as the model calls the tool, and left approval to each
+host. go-mcpkit v0.7.0 (its ADR 0005) adds client-attested approval: a write declares `Prepare`, returns a plan with a
+canonical encoding, a review text and a `Commit`, and the kit runs `Commit` only after the client accepted exactly
+that text.
+
+== Decision
+
+* `add_word_suggestion` declares `Prepare` and no `Handle`. go-mcpkit then registers it only on an endpoint whose
+  `WritePolicy` has `Approval`, so no host can serve it without approval.
+* The approved bytes are the `proposal-v1` encoding the content ID is computed over (`Suggestion.Canonical()`), so
+  the approval and the ID cover the same content; the hints, the time and the snapshot stay outside it.
+* The review text shows every canonical field and the target queue, and escapes characters that could hide or reorder
+  text instead of replacing them (which would show a text other than the one saved) or refusing them (which would
+  change the input rules). A proposal whose review text would exceed go-mcpkit's 8 KiB is refused, never truncated.
+
+The plan, the review-text format and the host's obligations are specified in `doc/contract.adoc`, "Approval",
+"Review text" and "Host obligations".
+
+== Consequences
+
+* Only clients with MCP revision 2026-07-28 and form elicitation can submit, and each write costs two authorised
+  requests.
+* Hosts add an approval policy, keys and three refusal texts; a host that served the write without `Approval` must
+  move it to an approval endpoint.
+* Some proposals within their field limits are refused because their review text would exceed 8 KiB.

@@ -179,6 +179,13 @@ func (e *Engine) PrepareSuggestion(in SuggestionInput, at time.Time) (Suggestion
 	return s, nil
 }
 
+// Canonical returns the proposal-v1 byte encoding of s (doc/contract.adoc, "Identity (`proposal-v1`)"): the domain
+// tag, the version, the edition and the canonical proposal, the bytes whose SHA-256 gives the ID. It leaves out the
+// hints, the lookup key form, the time and the snapshot metadata. Each call returns a new slice.
+func (s Suggestion) Canonical() []byte {
+	return suggestionEncoding(s.Edition, s.Term, s.Meaning, s.Example, s.ConceptID, s.Contexts)
+}
+
 // suggestionContexts checks at most maxQueryContexts elements, duplicates included, each a known context ID, and
 // returns them sorted and distinct in a new, non-nil slice.
 func (e *Engine) suggestionContexts(in []string) ([]string, error) {

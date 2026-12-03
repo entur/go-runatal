@@ -27,13 +27,10 @@
 // With [Options.SaveSuggestion] set, the package also declares the additive write [SuggestionToolName]
 // (doc/contract.adoc, "Word suggestions"):
 // it validates a proposed word, meaning or example against the installed snapshot with
-// [SuggestionPreparer.PrepareSuggestion] and hands the identity-free record to the host's sink. A host serves it
-// only on a protected endpoint with a write policy and with HostPolicy.AllowWrites, and builds a second package
-// without SaveSuggestion for its read-only endpoints:
-//
-//	p, err := mcptool.Package(store, runatal.InternalView, mcptool.Options{OnMiss: logMiss, SaveSuggestion: save})
-//	...
-//	err = ep.AddPackage(p, mcpkit.HostPolicy{Admit: admit, Authorize: authorize, AllowWrites: true})
+// [SuggestionPreparer.PrepareSuggestion] and, once the client has approved the exact review text, hands the
+// identity-free record to the host's sink. The write requires approval (go-mcpkit ADR 0005): a host serves it only on
+// a protected endpoint whose write policy has Approval, with HostPolicy.AllowWrites and its own texts for the three
+// approval refusals (README), and builds a second package without SaveSuggestion for its other endpoints.
 package mcptool
 
 import (
@@ -85,11 +82,12 @@ type Options struct {
 	// not block; a panic fails the call with the fallback text. Nil drops misses.
 	OnMiss func(ctx context.Context, m runatal.Miss)
 	// SaveSuggestion, when set, adds the write tool add_word_suggestion, and the store must then implement
-	// SuggestionPreparer. It receives every prepared suggestion of the view's edition and returns nil only when the
-	// suggestion is durably accepted or an identical one (same edition and ID) is already retained; it keeps the
-	// first accepted record. It returns ErrSuggestionNotSaved, or an error wrapping it, only when this attempt was
-	// refused before anything new was committed; any other error means the outcome is unknown. The error is never
-	// shown or passed on: the tool answers with a fixed text. It runs on the call's goroutine and must honour ctx.
+	// SuggestionPreparer. It runs only after the client approved the exact review text. It receives every approved
+	// suggestion of the view's edition and returns nil only when the suggestion is durably accepted or an identical
+	// one (same edition and ID) is already retained; it keeps the first accepted record. It returns
+	// ErrSuggestionNotSaved, or an error wrapping it, only when this attempt was refused before anything new was
+	// committed; any other error means the outcome is unknown. The error is never shown or passed on: the tool answers
+	// with a fixed text. It runs on the call's goroutine and must honour ctx.
 	// The record holds no identity, and the host adds none beside it (doc/contract.adoc, "The sink").
 	SaveSuggestion func(ctx context.Context, s runatal.Suggestion) error
 	// Contact is whom internal users contact when a tool keeps failing, for example a team and its chat channel. The

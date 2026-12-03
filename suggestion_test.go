@@ -119,9 +119,20 @@ func TestSuggestionGoldenVectors(t *testing.T) {
 			}
 			s := prepare(t, tc.e, tc.in)
 			m := tc.e.Metadata()
-			enc := suggestionEncoding(m.Edition, s.Term, s.Meaning, s.Example, s.ConceptID, s.Contexts)
+			enc := s.Canonical()
 			if !bytes.Equal(enc, []byte(tc.encoding)) {
-				t.Fatalf("encoding\n got %q\nwant %q", enc, tc.encoding)
+				t.Fatalf("Canonical()\n got %q\nwant %q", enc, tc.encoding)
+			}
+			// The exported encoding is what the ID is computed over: SHA-256 of the domain-tagged bytes.
+			if sum := sha256.Sum256(enc); "ws1_"+hex.EncodeToString(sum[:16]) != s.ID {
+				t.Fatalf("SHA-256 of Canonical() gives %x, the ID is %s", sum[:16], s.ID)
+			}
+			// The hints, the time and the snapshot are not part of it, so a refresh that changes only them keeps an approval.
+			other := s
+			other.At, other.Kind, other.KnownTerm, other.ConceptMatchesTerm = time.Time{}, SuggestionExample, !s.KnownTerm, new(true)
+			other.Sequence, other.SHA256, other.NormalizedTerm, other.NormalizationVersion = s.Sequence+1, "", "", ""
+			if !bytes.Equal(other.Canonical(), []byte(tc.encoding)) {
+				t.Fatal("Canonical() depends on a hint, the time or the snapshot")
 			}
 			if s.ID != tc.id {
 				t.Fatalf("ID = %s, want %s", s.ID, tc.id)
