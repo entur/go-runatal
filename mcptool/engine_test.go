@@ -67,7 +67,7 @@ func TestEngine(t *testing.T) {
 			}
 			packagetest.Check(t, p, []packagetest.Case{
 				{Tool: ToolName, Arguments: tc.args, Check: func(t testing.TB, res *mcp.CallToolResult) {
-					_, got := payloadOf(t, res)
+					_, got := payloadOf[result](t, res)
 					if got.Missing || len(got.Candidates) == 0 || got.Candidates[0].Text == "" || len(got.Candidates[0].Sources) == 0 {
 						t.Errorf("payload = %+v, want a rendered candidate with sources", got)
 					}
@@ -76,7 +76,7 @@ func TestEngine(t *testing.T) {
 					}
 				}},
 				{Tool: ToolName, Arguments: map[string]any{"term": "Xyzzy "}, Check: func(t testing.TB, res *mcp.CallToolResult) {
-					if _, got := payloadOf(t, res); !got.Missing || got.NormalizedTerm != "xyzzy" {
+					if _, got := payloadOf[result](t, res); !got.Missing || got.NormalizedTerm != "xyzzy" {
 						t.Errorf("payload = %+v, want a miss for xyzzy", got)
 					}
 				}},
@@ -115,7 +115,7 @@ func TestEnginePartnerOracle(t *testing.T) {
 	check := func(want oracleMeaning) func(testing.TB, *mcp.CallToolResult) {
 		return func(t testing.TB, res *mcp.CallToolResult) {
 			t.Helper()
-			_, got := payloadOf(t, res)
+			_, got := payloadOf[result](t, res)
 			if got.Missing || len(got.Candidates) != 1 {
 				t.Fatalf("payload = %+v, want one candidate", got)
 			}

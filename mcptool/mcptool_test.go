@@ -87,7 +87,7 @@ func rute() runatal.Result {
 }
 
 // payloadOf decodes a successful call's envelope and returns its event_id and payload.
-func payloadOf(t testing.TB, res *mcp.CallToolResult) (string, result) {
+func payloadOf[T any](t testing.TB, res *mcp.CallToolResult) (string, T) {
 	t.Helper()
 	raw, err := json.Marshal(res.StructuredContent)
 	if err != nil {
@@ -95,7 +95,7 @@ func payloadOf(t testing.TB, res *mcp.CallToolResult) (string, result) {
 	}
 	var env struct {
 		EventID       string `json:"event_id"`
-		UntrustedData result `json:"untrusted_data"`
+		UntrustedData T      `json:"untrusted_data"`
 	}
 	if err := json.Unmarshal(raw, &env); err != nil {
 		t.Fatal(err)
@@ -143,7 +143,7 @@ func TestPackage(t *testing.T) {
 			packagetest.Check(t, p, []packagetest.Case{
 				{Tool: ToolName, Arguments: map[string]any{"term": "rute", "sender": "customer-service", "contexts": []string{"mode-bus"}},
 					Check: func(t testing.TB, res *mcp.CallToolResult) {
-						id, got := payloadOf(t, res)
+						id, got := payloadOf[result](t, res)
 						if id != packagetest.EventID {
 							t.Errorf("event_id = %q", id)
 						}
@@ -159,7 +159,7 @@ func TestPackage(t *testing.T) {
 					}},
 				{Tool: ToolName, Arguments: map[string]any{"term": "ukjent", "phrase": "hva er ukjent?", "sender": "passenger"},
 					Check: func(t testing.TB, res *mcp.CallToolResult) {
-						_, got := payloadOf(t, res)
+						_, got := payloadOf[result](t, res)
 						if !got.Missing || len(got.Candidates) != 0 || len(got.Alternatives) != 0 {
 							t.Errorf("payload = %+v, want a miss", got)
 						}
@@ -228,7 +228,7 @@ func TestQueryForwarding(t *testing.T) {
 				{Tool: ToolName, Arguments: map[string]any{"term": "Xyzzy", "phrase": "et xyzzy i teksten", "sender": "passenger",
 					"recipient": "developer", "contexts": []string{"mode-rail", "format-netex", "mode-rail"}},
 					Check: func(t testing.TB, res *mcp.CallToolResult) {
-						if _, got := payloadOf(t, res); !got.Missing {
+						if _, got := payloadOf[result](t, res); !got.Missing {
 							t.Errorf("payload = %+v, want a miss", got)
 						}
 					}},

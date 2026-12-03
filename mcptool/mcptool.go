@@ -31,6 +31,10 @@
 // identity-free record to the host's sink. The write requires approval (go-mcpkit ADR 0005): a host serves it only on
 // a protected endpoint whose write policy has Approval, with HostPolicy.AllowWrites and its own texts for the three
 // approval refusals (README), and builds a second package without SaveSuggestion for its other endpoints.
+//
+// With [Options.StageSuggestion] set instead, the host approves on its own page (doc/contract.adoc, "Approval in a
+// host page"): the tool prepares the record the same way, hands it to the host's draft store and returns the link where
+// the user signs in and approves its [ReviewText]. Nothing is submitted until then.
 package mcptool
 
 import (
@@ -55,7 +59,8 @@ const (
 	PackageName = "runatal"
 	// ToolName is the read tool the package always declares.
 	ToolName = "suggest_word_meaning"
-	// SuggestionToolName is the write tool the package declares when Options.SaveSuggestion is set.
+	// SuggestionToolName is the write tool the package declares when Options.SaveSuggestion or
+	// Options.StageSuggestion is set.
 	SuggestionToolName = "add_word_suggestion"
 )
 
@@ -90,6 +95,17 @@ type Options struct {
 	// with a fixed text. It runs on the call's goroutine and must honour ctx.
 	// The record holds no identity, and the host adds none beside it (doc/contract.adoc, "The sink").
 	SaveSuggestion func(ctx context.Context, s runatal.Suggestion) error
+	// StageSuggestion, when set instead of SaveSuggestion, adds add_word_suggestion for approval in the host's own
+	// page, and the store must then implement SuggestionPreparer. It receives every prepared suggestion of the view's
+	// edition, stores it as a bounded, expiring, one-time draft, and returns the absolute https URL of the page where
+	// the same user signs in and approves its ReviewText, at most 512 bytes with a hostname and no white space, and
+	// when that link expires, in the future; the tool shows expires in its own zone. It never submits: the host commits
+	// only after that approval (doc/contract.adoc, "Approval in a host page"). A link or expiry that cannot be shown
+	// fails the call with the fallback text. Its error is never shown: a host summary (mcpkit.HostPolicy.Failures) for
+	// its class selects the host's text, except for go-mcpkit's approval classes, which answer the fallback, and any
+	// other error the fallback. Every such text must hold when a draft may already exist. It runs on the call's
+	// goroutine and must honour ctx.
+	StageSuggestion func(ctx context.Context, s runatal.Suggestion) (url string, expires time.Time, err error)
 	// Contact is whom internal users contact when a tool keeps failing, for example a team and its chat channel. The
 	// internal fallback texts end with "contact <Contact>."; empty names the team that runs the service. It is at
 	// most 128 bytes of printable UTF-8 text without leading or trailing space. The partner view refuses it: partner
@@ -115,7 +131,8 @@ var errWrongEdition = errors.New("mcptool: the store answered from another editi
 // for the partner host, with a store built for the same view. It returns an error wrapping [runatal.ErrInvalidView]
 // for the zero or an unknown view, and an error for a nil store, a typed nil such as a nil *refresh.Store included,
 // and for an invalid opts.Contact or one given with the partner view. With opts.SaveSuggestion set, it also returns
-// an error when the store does not implement [SuggestionPreparer].
+// an error when the store does not implement [SuggestionPreparer]; likewise with opts.StageSuggestion, and setting both
+// is an error.
 // Package registers nothing; the host passes the result to AddPackage once per endpoint.
 func Package(store Lookuper, view runatal.View, opts Options) (mcpkit.Package, error) {
 	edition, err := view.Edition()
@@ -131,13 +148,20 @@ func Package(store Lookuper, view runatal.View, opts Options) (mcpkit.Package, e
 	w := wordingFor(view, opts.Contact)
 	t := &tool{store: store, edition: edition, onMiss: opts.OnMiss}
 	tools := []mcpkit.Tool{readTool(t, w)}
-	if opts.SaveSuggestion != nil {
+	if opts.SaveSuggestion != nil && opts.StageSuggestion != nil {
+		return mcpkit.Package{}, errors.New("mcptool: set at most one of SaveSuggestion and StageSuggestion")
+	}
+	if opts.SaveSuggestion != nil || opts.StageSuggestion != nil {
 		prep, ok := store.(SuggestionPreparer)
 		if !ok {
-			return mcpkit.Package{}, errors.New("mcptool: SaveSuggestion needs a store that implements SuggestionPreparer")
+			return mcpkit.Package{}, errors.New("mcptool: add_word_suggestion needs a store that implements SuggestionPreparer")
 		}
-		s := &suggester{store: prep, edition: edition, save: opts.SaveSuggestion}
-		tools = append(tools, suggestionTool(s, suggestionWordingFor(view, opts.Contact)))
+		s := &suggester{store: prep, edition: edition, save: opts.SaveSuggestion, stage: opts.StageSuggestion}
+		if s.stage != nil {
+			tools = append(tools, stagingTool(s, stagingWordingFor(view, opts.Contact)))
+		} else {
+			tools = append(tools, suggestionTool(s, suggestionWordingFor(view, opts.Contact)))
+		}
 	}
 	return mcpkit.Package{
 		Name:  PackageName,

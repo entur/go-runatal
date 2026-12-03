@@ -15,8 +15,9 @@ Follow [entur/ai](https://github.com/entur/ai) ([CONVENTIONS.md](https://github.
   logging SDK. `TestImportGraph` enforces this per package and pins every `go.mod` requirement. `mcptool`'s
   `TestLibraryRules` checks its own source: direct imports from a reviewed allowlist only, and no `go` statement,
   `time.AfterFunc`, `init` or package state other than sentinel errors.
-- `add_word_suggestion` stays approval-only: `Prepare`, never `Handle` (ADR 0002). Its review text is a safety
-  contract: change it only with the contract and hand-written goldens.
+- `add_word_suggestion` stays approval-only: `Prepare` with `SaveSuggestion` (ADR 0002), or a `Handle` that only
+  stages a draft for the host's approval page with `StageSuggestion` (ADR 0003); never a `Handle` that commits. Its
+  review text is a safety contract: change it only with the contract and hand-written goldens.
 - No mutable package-level state and no `init`. The exception is sentinel errors (`var ErrX = errors.New(...)`).
   No hidden goroutines, environment reads or global logging in library code.
 - The engine is immutable after `Load`; results are copies.

@@ -27,15 +27,17 @@ const (
 	notGiven = "(not given)"
 )
 
-// errReviewText is a prepared record that no review text can render faithfully: a field that is not valid UTF-8, or
-// an empty context (which would read as no contexts). PrepareSuggestion never returns one, but a host may implement
+// errReviewText is a prepared record that no review text can render faithfully: an unknown edition, a field that is
+// not valid UTF-8, or an empty context (which would read as no contexts). PrepareSuggestion never returns one, but a host may implement
 // SuggestionPreparer; nothing reached the sink.
 var errReviewText = errors.New("mcptool: the prepared suggestion cannot be rendered for review")
 
-// reviewText renders the edition and the canonical fields of s in the format of doc/contract.adoc, "Review text". It
-// returns runatal.ErrInvalidInput, never a truncated text, when the text would exceed maxReviewTextBytes.
-func reviewText(s runatal.Suggestion) (string, error) {
-	if slices.Contains(s.Contexts, "") {
+// ReviewText renders the edition and the canonical fields of s in the format of doc/contract.adoc, "Review text": the
+// text the client shows for approval with Options.SaveSuggestion, and the text a host page shows with
+// Options.StageSuggestion. It returns runatal.ErrInvalidInput, never a truncated text, when the text would exceed
+// 8 KiB, and another error for a record that no review text can render faithfully.
+func ReviewText(s runatal.Suggestion) (string, error) {
+	if s.Edition != runatal.EditionInternal && s.Edition != runatal.EditionPartner || slices.Contains(s.Contexts, "") {
 		return "", errReviewText
 	}
 	for _, v := range append([]string{s.Term, s.Meaning, s.Example, s.ConceptID}, s.Contexts...) {
@@ -44,7 +46,7 @@ func reviewText(s runatal.Suggestion) (string, error) {
 		}
 	}
 	var b strings.Builder
-	b.WriteString("Review queue: " + string(s.Edition)) // the view's edition, checked by prepare
+	b.WriteString("Review queue: " + string(s.Edition)) // prepare also checks it against the view
 	reviewField(&b, "Term", strings.Split(s.Term, "\n"))
 	reviewField(&b, "Meaning", strings.Split(s.Meaning, "\n"))
 	reviewField(&b, "Example", strings.Split(s.Example, "\n"))

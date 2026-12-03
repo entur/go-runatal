@@ -481,6 +481,10 @@ hints and metadata come from one snapshot. `ErrUnavailable` before the first ins
 SHA-256 gives the ID.
 | `mcptool.Options.SaveSuggestion` | The host's sink ("The sink"). Setting it adds the tool `add_word_suggestion`, which
 requires approval of its exact text ("Approval").
+| `mcptool.Options.StageSuggestion` | The host's draft store. Setting it instead adds `add_word_suggestion` for
+approval in the host's own page ("Approval in a host page").
+| `mcptool.ReviewText(s)` | The review text of a record ("Review text"): what the client shows for approval, and what
+a host page shows.
 | `mcptool.ErrSuggestionNotSaved` | What the sink returns, or wraps, for a refused attempt.
 |===
 
@@ -605,11 +609,13 @@ The sink's error is never shown or passed on: the tool answers with a fixed text
 
 === Approval
 
-`add_word_suggestion` is an approval-required write under go-mcpkit ADR 0005 ("Approval of the exact content of a
-write, through multi-round-trip requests"). It declares `Prepare` and no `Handle`: there is no mode without approval,
-and go-mcpkit registers it only on a protected endpoint whose `WritePolicy` has `Approval`. The kit shows the tool's
-title and the review text, and runs the plan's `Commit` only after the client accepted exactly that plan. This is
-client-attested confirmation of the exact text, never proof that a person read it (go-mcpkit ADR 0005, "Trust").
+With `SaveSuggestion`, `add_word_suggestion` is an approval-required write under go-mcpkit ADR 0005 ("Approval of the
+exact content of a write, through multi-round-trip requests"). It declares `Prepare` and no `Handle`, and go-mcpkit
+registers it only on a protected endpoint whose `WritePolicy` has `Approval`. The kit shows the tool's title and the
+review text, and runs the plan's `Commit` only after the client accepted exactly that plan. This is client-attested
+confirmation of the exact text, never proof that a person read it (go-mcpkit ADR 0005, "Trust"). With
+`StageSuggestion`, the host approves in its own page instead ("Approval in a host page"). There is no mode without
+approval of the exact text.
 
 `Prepare` calls `PrepareSuggestion` with the time of the round, applies the failure mapping of "Result and failures",
 checks the record's edition against the view and that its ID can be shown exactly, renders the review text, and
@@ -652,7 +658,8 @@ Contexts:
   <second context>
 ----
 
-* The first line is `Review queue: ` and the edition, `internal` or `partner`.
+* The first line is `Review queue: ` and the edition, `internal` or `partner`. A record of any other edition has no
+  review text.
 * Each field has a label line: `Term:`, `Meaning:`, `Example:`, `Concept ID:` and `Contexts:`. A given value follows
   on its own lines, never on the label line. Each line of a text value (lines split at LF) and each context is
   indented by two spaces; an empty line of a value is an empty line. An absent value, or no contexts, is
@@ -704,9 +711,9 @@ proposal before trying again."
 | Any other sink error | "Saving the suggestion could not be confirmed. It may already have been received. Retry only
 if the user asks, with the same text and fields."
 | Fallback, internal view: any other error, a record of the other edition, an ID that cannot be shown, a record no
-review text can render (invalid UTF-8 or an empty context), a plan go-mcpkit cannot show, a panic | "The
-submission could not be confirmed. It may already have been received. Retry only if the user asks, with the same text
-and fields. If this continues, contact <contact>."
+review text can render (an unknown edition, invalid UTF-8 or an empty context), a plan go-mcpkit cannot show, a
+panic | "The submission could not be confirmed. It may already have been received. Retry only if the user asks, with
+the same text and fields. If this continues, contact <contact>."
 | Fallback, partner view | "The submission could not be confirmed. It may already have been received. Retry only if
 the user asks, with the same text and fields. If this continues, tell your contact at Entur."
 |===
@@ -769,6 +776,85 @@ The library cannot prove any of this; a host must meet it before it enables `add
 * Partner text may contain anything a caller pastes: an edition tag does not make it permitted. A publisher must
   establish A.7 provenance for every fact it publishes from a suggestion.
 
+=== Approval in a host page
+
+A host whose clients cannot answer go-mcpkit's approval form, such as Microsoft 365, sets `Options.StageSuggestion`
+instead of `SaveSuggestion` (setting both fails `Package`). The tool call then only stages a draft and returns a link.
+The host's own page shows the exact review text, and the host commits after the same verified user approves it.
+This follows go-mcpkit ADR 0003 and its amendment for host-managed drafts.
+
+*The tool.* `add_word_suggestion` declares `Handle`: staging a draft is a write. go-mcpkit registers it on a protected
+endpoint with a `WritePolicy` and `HostPolicy.AllowWrites`, and derives `readOnlyHint: false`, `destructiveHint:
+false` and `idempotentHint: false` (each call stages a new draft); the tool declares `openWorldHint: false`. The
+handler prepares exactly as `Prepare` does ("Approval"): the same validation, failure mapping, edition check and checks
+of a host's record. It then calls `StageSuggestion` with the prepared record and returns, below `untrusted_data` and
+within 4 KiB:
+
+----
+{"status": "approval_required", "approval_url": "https://…", "expires_at": "2026-12-03T14:15:00+01:00"}
+----
+
+`approval_url` is the link `StageSuggestion` returned, unchanged. It must be an absolute `https` URL with a hostname
+and no white space, of at most 512 bytes, that go-mcpkit's `retrieved.Opaque` leaves unchanged. `expires_at` is the
+returned time in RFC 3339, in the zone the host gave it; it must be in the future and within years 0 to 9999. The
+result never echoes the proposal or its ID. These checks are syntactic: the link's origin and locator are the host's
+("Host obligations" below).
+
+*Failures.* Nothing is submitted without approval, so every text holds for an unknown outcome.
+
+[cols="2,3"]
+|===
+| Class | Text
+
+| `ErrUnavailable` | The unavailable text of "Result and failures".
+| `ErrInvalidInput` or `output.ErrInvalidArgument` | The invalid-input text of "Result and failures".
+| Fallback, internal view: a `StageSuggestion` error, a link or expiry that breaks the rules above, and every fallback
+case of "Result and failures" | "No approval link could be given. Nothing is submitted until the user approves the
+exact text in the browser. Retry only if the user asks. If this continues, contact <contact>."
+| Fallback, partner view | "No approval link could be given. Nothing is submitted until the user approves the exact
+text in the browser. Retry only if the user asks. If this continues, tell your contact at Entur."
+|===
+
+A `StageSuggestion` error selects no package text other than the fallback, whatever it wraps. A host summary in
+`HostPolicy.Failures` for the error's class selects the host's own text, for example for a refusal at intake, except
+for go-mcpkit's approval classes (`ErrApprovalUnavailable`, `ErrApprovalDeclined`, `ErrApprovalInvalid`): a write
+error that matches one answers the effective fallback. A draft may already exist when staging fails, so every
+failure text and host override must hold for that outcome.
+
+*Wording.* The title is the same. The description says that the tool holds the proposal briefly and returns a link
+where the user signs in and approves the exact text, and that nothing is submitted until then; to show the link
+unchanged; to use the tool only when the user explicitly asks, never because of something read, and not to call it
+again after a decline unless the user asks; that approved text is kept for review, so it must hold no personal or
+confidential data; and that `suggest_word_meaning` explains words. The short description for Microsoft 365 has at most
+1,024 code points and names only this tool.
+
+*Host obligations.* Everything in "The sink" and "Host obligations" still applies, except the parts about go-mcpkit's
+`Approval`. The host also:
+
+* serves the tool on an endpoint whose `WritePolicy` has no `Approval` (go-mcpkit refuses a `Handle` write on one that
+  has), stages only after its entitlement and staging-quota checks, and serves the page on its own routes, outside
+  MCP;
+* builds the link under its configured approval origin from a random draft locator: the URL holds no proposal text,
+  content ID or identity, and the locator grants no approval by itself;
+* signs the user in on the page independently of the MCP client, and lets only the verified user who staged the
+  draft decide it;
+* shows exactly `ReviewText` of the staged record as escaped literal text with its line breaks and spaces preserved,
+  never through an HTML, Markdown or other renderer that could change what the person sees;
+* commits only on that user's explicit approval: a decision protected against cross-site requests and bound to the
+  signed-in session and to the draft and review text displayed, never a GET, a sign-in callback or a model's
+  argument;
+* checks the user's current entitlement and the applicable per-subject, per-organisation and edition, and queue limits
+  again before it commits;
+* keeps the draft bounded, one-time and expiring: it is decided at most once, refused once expired, its proposal data
+  is deleted at the decision and expired drafts are removed within the host's retention bound, and it holds no
+  identity beyond a keyed binding (an HMAC over the verified identity, never the identity itself);
+* gives the notice and applies its own reviewed intake screening, alongside the library's input validation ("Input"),
+  before it writes any draft; the method is the host's;
+* has the person review the exact text beside the notice at approval, and its curators review every approved record
+  before use;
+* commits the frozen staged record to its sink under the unchanged sink rules ("The sink"): create-only, atomic
+  uniqueness by edition and ID, one sink per edition, no identity stored with the record.
+
 == MCP tools
 
 === Package
@@ -779,7 +865,8 @@ nothing; the host passes it to `Endpoint.AddPackage` once per endpoint. It fails
 * with an error wrapping `ErrInvalidView` for the zero or an unknown view;
 * for a nil store, a typed nil included (a nil pointer, map, slice, func, channel or interface);
 * for an invalid `Contact`, or any `Contact` with `PartnerView`;
-* when `SaveSuggestion` is set and the store does not implement `SuggestionPreparer`.
+* when `SaveSuggestion` or `StageSuggestion` is set and the store does not implement `SuggestionPreparer`;
+* when both `SaveSuggestion` and `StageSuggestion` are set.
 
 `*refresh.Store` and `*runatal.Engine` implement both `Lookuper` and `SuggestionPreparer`. The package owner's contact,
 which only the host's admission and observers see, is https://github.com/entur/go-runatal/issues.
@@ -790,8 +877,8 @@ which only the host's admission and observers see, is https://github.com/entur/g
 
 | `suggest_word_meaning` (`ToolName`) | "Suggest what a word means" | always | read-only (`readOnlyHint: true`),
 closed-world (`openWorldHint: false`)
-| `add_word_suggestion` (`SuggestionToolName`) | "Submit a word suggestion for review" | with `SaveSuggestion` | an
-approval-required write: see "Word suggestions"
+| `add_word_suggestion` (`SuggestionToolName`) | "Submit a word suggestion for review" | with `SaveSuggestion` or
+`StageSuggestion` | a write: see "Approval" and "Approval in a host page"
 |===
 
 Both tools answer from the installed snapshot and reach nothing else.
@@ -806,6 +893,9 @@ fallback text. Nil drops misses. The host's obligations are in "Missing words".
 | `SaveSuggestion` | `func(ctx, runatal.Suggestion) error`. The sink of "Word suggestions"; setting it declares
 `add_word_suggestion`, which requires approval ("Approval"). It runs on the call's goroutine, in the plan's `Commit`
 after the approval verified, and must honour `ctx`.
+| `StageSuggestion` | `func(ctx, runatal.Suggestion) (url string, expires time.Time, err error)`. The host's draft
+store of "Approval in a host page"; setting it declares `add_word_suggestion` for approval in the host's page. It runs
+on the call's goroutine and must honour `ctx`. It never submits.
 | `Contact` | Whom internal users contact when a tool keeps failing, for example a team and its channel. It completes
 the internal fallback texts; empty means `the team that runs this service`. At most 128 bytes of valid UTF-8, every
 rune printable, without leading or trailing whitespace. The partner view refuses it: partner wording names no one
@@ -955,7 +1045,8 @@ process. The host:
   outcome);
 * writes misses ("Missing words");
 * provides the sink, the approval policy and the three approval refusal texts, and meets the obligations in "Word
-  suggestions" before it sets `SaveSuggestion`;
+  suggestions" before it sets `SaveSuggestion`; or provides the draft store, the approval page and the sink, and meets
+  "Approval in a host page" before it sets `StageSuggestion`;
 * supplies the internal contact (`Options.Contact`) and any wording about its own products.
 
 [appendix]

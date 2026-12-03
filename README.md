@@ -100,7 +100,17 @@ err = ep.AddPackage(p, mcpkit.HostPolicy{Admit: admit, Authorize: authorize, All
 	}})
 ```
 
-Build a second package without `SaveSuggestion` for the other endpoints. The contract lists what a host must have in place first: authorization, quotas, trusted clients and their conformance tests, the approval keys, no identity stored with the record, retention and deletion, and one sink per edition.
+For clients without the approval form, such as Microsoft 365, set `Options.StageSuggestion` instead: the tool stages the prepared record in the host's draft store and returns `approval_url`, a page on the host where the same user signs in, sees `mcptool.ReviewText` of the record and approves it; only then does the host commit the record to its sink. The endpoint needs a `WritePolicy` without `Approval`:
+
+```go
+stage := func(ctx context.Context, s runatal.Suggestion) (string, time.Time, error) {
+	locator, expires, err := drafts.Create(ctx, s) // bounded, one-time and expiring, with no identity but a keyed binding
+	return "https://host.example/approve/" + locator, expires, err
+}
+p, err := mcptool.Package(store, runatal.InternalView, mcptool.Options{StageSuggestion: stage})
+```
+
+Build a second package without `SaveSuggestion` or `StageSuggestion` for the other endpoints. The contract lists what a host must have in place first: authorization, quotas, trusted clients and their conformance tests, the approval keys, no identity stored with the record, retention and deletion, and one sink per edition.
 
 ## Contributing
 
