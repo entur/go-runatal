@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/entur/go-mcpkit"
 	"github.com/entur/go-mcpkit/output"
@@ -38,8 +40,8 @@ var (
 	errPrepareFailed = errors.New("mcptool: preparing the suggestion failed")
 	// errSuggestionID is a prepared record whose ID cannot be shown exactly; nothing reached the sink.
 	errSuggestionID = errors.New("mcptool: the prepared suggestion has no usable ID")
-	// errStaging is a link that cannot be shown or, joined with it, a StageSuggestion error: a host summary still
-	// matches the host's class, but errStaging is summarised first, so no package text after it does. Nothing is
+	// errStaging is a link or expiry that cannot be shown or, joined with it, a StageSuggestion error: a host summary
+	// still matches the host's class, but errStaging is summarised first, so no package text after it does. Nothing is
 	// submitted without approval, so the fallback holds for every outcome.
 	errStaging = errors.New("mcptool: staging the suggestion failed")
 )
@@ -196,9 +198,11 @@ func (s *suggester) handle(ctx context.Context, _ *mcp.CallToolRequest, in sugge
 	if err != nil {
 		return approval{}, errors.Join(errStaging, err)
 	}
-	if u, err := url.Parse(link); err != nil || retrieved.Opaque(link, maxApprovalURLBytes) == "" || u.Scheme != "https" ||
-		u.Host == "" {
+	stamp, err := expires.MarshalText() // RFC 3339; refuses a year outside 0 to 9999
+	if u, uerr := url.Parse(link); uerr != nil || err != nil || !expires.After(time.Now()) ||
+		retrieved.Opaque(link, maxApprovalURLBytes) == "" || strings.ContainsFunc(link, unicode.IsSpace) || u.Scheme != "https" ||
+		u.Hostname() == "" {
 		return approval{}, errStaging
 	}
-	return approval{Status: statusApprovalRequired, ApprovalURL: link, ExpiresAt: expires.Format(time.RFC3339)}, nil
+	return approval{Status: statusApprovalRequired, ApprovalURL: link, ExpiresAt: string(stamp)}, nil
 }

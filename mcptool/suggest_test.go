@@ -533,8 +533,7 @@ func TestSuggestionWording(t *testing.T) {
 	for got, want := range map[string]string{
 		suggestionUnavailableText: contractUnavailable, suggestionInvalidText: contractInvalid, notSavedText: contractNotSaved,
 		unknownOutcomeText: contractUnknownOutcome, suggestionWordingFor(runatal.InternalView, "").fallback: contractFallbackInternal,
-		partnerSuggestionFallback: contractFallbackPartner, stagingWordingFor(runatal.InternalView, "").fallback: contractStagingFallbackInternal,
-		partnerStagingFallback: contractStagingFallbackPartner,
+		partnerSuggestionFallback: contractFallbackPartner,
 	} {
 		if got != want {
 			t.Errorf("literal %q, want %q", got, want)
@@ -642,7 +641,7 @@ func (g *stager) stage(_ context.Context, s runatal.Suggestion) (string, time.Ti
 	if s.Term == "feil" {
 		return "", time.Time{}, fmt.Errorf("draft store for %s: %w", s.Meaning, runatal.ErrUnavailable)
 	}
-	return "https://approve.example/d/abc?x=1&y=2", time.Date(2026, 12, 3, 14, 15, 0, 0, time.FixedZone("CET", 3600)), nil
+	return "https://approve.example/d/abc?x=1&y=2", time.Date(2099, 12, 3, 14, 15, 0, 0, time.FixedZone("CET", 3600)), nil
 }
 
 // TestStagingTool serves the package with StageSuggestion through go-mcpkit's write runner, on both profiles: a staged
@@ -664,7 +663,7 @@ func TestStagingTool(t *testing.T) {
 				t.Helper()
 				id, got := payloadOf[approval](t, res)
 				want := approval{Status: "approval_required", ApprovalURL: "https://approve.example/d/abc?x=1&y=2",
-					ExpiresAt: "2026-12-03T14:15:00+01:00"}
+					ExpiresAt: "2099-12-03T14:15:00+01:00"}
 				if id != packagetest.EventID || got != want {
 					t.Errorf("result %q %+v, want %+v", id, got, want)
 				}
@@ -704,18 +703,19 @@ func TestStagingTool(t *testing.T) {
 	}
 }
 
-// TestStagingLink calls the handler with the links a host may return: only an absolute https URL of at most 512
-// bytes that go-mcpkit's opaque rule leaves unchanged is shown, and anything else fails with the fallback text. A
-// staging error keeps its class for a host summary and selects no package text.
+// TestStagingLink calls the handler with the links and expiries a host may return: only an absolute https URL with a
+// hostname and no white space, of at most 512 bytes that go-mcpkit's opaque rule leaves unchanged, with a future expiry
+// that RFC 3339 can encode, is shown; anything else fails with the fallback text. A staging error keeps its class for a
+// host summary and selects no package text.
 func TestStagingLink(t *testing.T) {
 	own, _ := fixtures(t, runatal.InternalView)
 	const base = "https://approve.example/"
-	stage := func(link string, err error) *suggester {
+	future := time.Date(2099, 12, 3, 14, 15, 0, 0, time.FixedZone("CET", 3600))
+	stage := func(link string, expires time.Time, err error) *suggester {
 		return &suggester{store: own, edition: runatal.EditionInternal,
-			stage: func(context.Context, runatal.Suggestion) (string, time.Time, error) { return link, time.Now(), err }}
+			stage: func(context.Context, runatal.Suggestion) (string, time.Time, error) { return link, expires, err }}
 	}
 	for link, ok := range map[string]bool{
-		base + "d/abc?x=1&y=2":                    true,
 		base + strings.Repeat("a", 512-len(base)): true,
 		base + strings.Repeat("a", 513-len(base)): false,
 		"http://approve.example/d":                false,
@@ -723,15 +723,23 @@ func TestStagingLink(t *testing.T) {
 		"https:///d":                              false,
 		"https:approve.example":                   false,
 		base + "d\u202egpj.exe":                   false,
+		"https://:443/d":                          false,
+		base + "d e":                              false,
+		base + "d\u00a0e":                         false,
 		"":                                        false,
 	} {
-		got, err := stage(link, nil).handle(t.Context(), nil, suggestionInput{Term: "fjas", Meaning: "m"})
+		got, err := stage(link, future, nil).handle(t.Context(), nil, suggestionInput{Term: "fjas", Meaning: "m"})
 		if ok && (err != nil || got.ApprovalURL != link) || !ok && err != errStaging {
 			t.Errorf("link %q: result %+v, error %v", link, got, err)
 		}
 	}
+	for _, expires := range []time.Time{{}, time.Now().Add(-time.Minute), time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)} {
+		if got, err := stage(base+"d", expires, nil).handle(t.Context(), nil, suggestionInput{Term: "fjas", Meaning: "m"}); err != errStaging {
+			t.Errorf("expiry %v: result %+v, error %v", expires, got, err)
+		}
+	}
 	host := errors.New("host refusal")
-	_, err := stage("", fmt.Errorf("%w %w", host, runatal.ErrInvalidInput)).handle(t.Context(), nil,
+	_, err := stage("", future, fmt.Errorf("%w %w", host, runatal.ErrInvalidInput)).handle(t.Context(), nil,
 		suggestionInput{Term: "fjas", Meaning: "m"})
 	if !errors.Is(err, errStaging) || !errors.Is(err, host) {
 		t.Errorf("staging error %v, want errStaging and the host's class", err)

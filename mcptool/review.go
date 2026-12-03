@@ -27,8 +27,8 @@ const (
 	notGiven = "(not given)"
 )
 
-// errReviewText is a prepared record that no review text can render faithfully: a field that is not valid UTF-8, or
-// an empty context (which would read as no contexts). PrepareSuggestion never returns one, but a host may implement
+// errReviewText is a prepared record that no review text can render faithfully: an unknown edition, a field that is
+// not valid UTF-8, or an empty context (which would read as no contexts). PrepareSuggestion never returns one, but a host may implement
 // SuggestionPreparer; nothing reached the sink.
 var errReviewText = errors.New("mcptool: the prepared suggestion cannot be rendered for review")
 
@@ -37,7 +37,7 @@ var errReviewText = errors.New("mcptool: the prepared suggestion cannot be rende
 // Options.StageSuggestion. It returns runatal.ErrInvalidInput, never a truncated text, when the text would exceed
 // 8 KiB, and another error for a record that no review text can render faithfully.
 func ReviewText(s runatal.Suggestion) (string, error) {
-	if slices.Contains(s.Contexts, "") {
+	if s.Edition != runatal.EditionInternal && s.Edition != runatal.EditionPartner || slices.Contains(s.Contexts, "") {
 		return "", errReviewText
 	}
 	for _, v := range append([]string{s.Term, s.Meaning, s.Example, s.ConceptID}, s.Contexts...) {
@@ -46,7 +46,7 @@ func ReviewText(s runatal.Suggestion) (string, error) {
 		}
 	}
 	var b strings.Builder
-	b.WriteString("Review queue: " + string(s.Edition)) // the record's edition; prepare checks it against the view
+	b.WriteString("Review queue: " + string(s.Edition)) // prepare also checks it against the view
 	reviewField(&b, "Term", strings.Split(s.Term, "\n"))
 	reviewField(&b, "Meaning", strings.Split(s.Meaning, "\n"))
 	reviewField(&b, "Example", strings.Split(s.Example, "\n"))

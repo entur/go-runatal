@@ -43,6 +43,10 @@ func TestReviewTextGolden(t *testing.T) {
 			t.Errorf("review text %q, %v\nwant %q", got, err, tc.want)
 		}
 	}
+	// The queue line names a known edition only: any other value could add a line of its own.
+	if got, err := ReviewText(proposal("internal\nTerm:", "t", "m", "", "")); err != errReviewText || got != "" {
+		t.Errorf("an unknown edition: %q, %v", got, err)
+	}
 }
 
 // TestReviewTextEscapes checks each class of rune the review text escapes, and runes it shows as themselves.

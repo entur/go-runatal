@@ -98,11 +98,13 @@ type Options struct {
 	// StageSuggestion, when set instead of SaveSuggestion, adds add_word_suggestion for approval in the host's own
 	// page, and the store must then implement SuggestionPreparer. It receives every prepared suggestion of the view's
 	// edition, stores it as a bounded, expiring, one-time draft, and returns the absolute https URL of the page where
-	// the same user signs in and approves its ReviewText, at most 512 bytes, and when that link expires; the tool shows
-	// expires in its own zone. It never submits: the host commits only after that approval (doc/contract.adoc,
-	// "Approval in a host page"). A URL that cannot be shown unchanged fails the call with the fallback text. Its error
-	// is never shown: a host summary (mcpkit.HostPolicy.Failures) for its class selects the host's text, and any other
-	// error the fallback. It runs on the call's goroutine and must honour ctx.
+	// the same user signs in and approves its ReviewText, at most 512 bytes with a hostname and no white space, and
+	// when that link expires, in the future; the tool shows expires in its own zone. It never submits: the host commits
+	// only after that approval (doc/contract.adoc, "Approval in a host page"). A link or expiry that cannot be shown
+	// fails the call with the fallback text. Its error is never shown: a host summary (mcpkit.HostPolicy.Failures) for
+	// its class selects the host's text, except for go-mcpkit's approval classes, which answer the fallback, and any
+	// other error the fallback. Every such text must hold when a draft may already exist. It runs on the call's
+	// goroutine and must honour ctx.
 	StageSuggestion func(ctx context.Context, s runatal.Suggestion) (url string, expires time.Time, err error)
 	// Contact is whom internal users contact when a tool keeps failing, for example a team and its chat channel. The
 	// internal fallback texts end with "contact <Contact>."; empty names the team that runs the service. It is at

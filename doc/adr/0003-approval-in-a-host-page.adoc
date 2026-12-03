@@ -19,9 +19,10 @@ user and that user has approved the exact content.
   `approval_required` with the host's link and its expiry.
 * The host shows `ReviewText`, now exported and the same function the form mode uses, on its own signed-in page, and
   commits that frozen record to its sink after the user's explicit approval.
-* The library validates what it can: the record, and a link that must be an absolute `https` URL of at most 512 bytes
-  shown unchanged. The host obligations in `doc/contract.adoc`, "Approval in a host page", cover the rest: same-user
-  sign-in, a one-time expiring draft with no identity beyond a keyed binding, screening, and unchanged sink rules.
+* The library validates what it can: the record, a link that must be an absolute `https` URL with a hostname, of at
+  most 512 bytes and shown unchanged, and a future expiry. The host obligations in `doc/contract.adoc`, "Approval in a
+  host page", cover the rest: same-user sign-in, a one-time expiring draft with no identity beyond a keyed binding,
+  screening, and unchanged sink rules.
 
 == Consequences
 
