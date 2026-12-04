@@ -93,7 +93,7 @@ type Options struct {
 	// ErrSuggestionNotSaved, or an error wrapping it, only when this attempt was refused before anything new was
 	// committed; any other error means the outcome is unknown. The error is never shown or passed on: the tool answers
 	// with a fixed text. It runs on the call's goroutine and must honour ctx.
-	// The record holds no identity, and the host adds none beside it (doc/contract.adoc, "The sink").
+	// The record holds no identity; what a host may keep beside it is in doc/contract.adoc, "Host obligations".
 	SaveSuggestion func(ctx context.Context, s runatal.Suggestion) error
 	// StageSuggestion, when set instead of SaveSuggestion, adds add_word_suggestion for approval in the host's own
 	// page, and the store must then implement SuggestionPreparer. It receives every prepared suggestion of the view's

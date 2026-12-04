@@ -761,18 +761,30 @@ The library cannot prove any of this; a host must meet it before it enables `add
   approved write, so new records are counted in the sink.
 * An accepted approval can be replayed until it expires, so identical retries may each reach `Commit`: the sink's
   atomic uniqueness by edition and ID ("The sink") keeps one record.
-* A host must store no identity in the persisted record or beside it: no user, contributor pseudonym, partner
-  organisation, request, session, trace or `event_id` join, and no copied context. Identity may be used transiently
-  for access and abuse control. Only allowlisted service and storage metadata may be added.
+* A host must store no identity in the persisted record or beside it, except the history in the next point: no user,
+  contributor pseudonym, partner organisation, request, session, trace or `event_id` join, and no copied context.
+  Identity may otherwise be used transiently for access and abuse control. Only allowlisted service and storage
+  metadata may be added.
+* A host may keep beside the record, never in it, the verified identity of each contributor who submitted or
+  withdrew it and of the curator who decided it, with the time of each action and fields derived from them, only so
+  that contributors can list and withdraw their own suggestions and curators can follow up. No tool result returns
+  these identities, they never feed reputation, credit or ranking, and they are deleted with the record.
 * Before collecting, a host must document the purpose, give users a notice, and have minimisation, screening,
-  restricted access and retention in place.
+  restricted access and retention in place. A host that keeps the history above says so in the notice, with who can
+  read it.
 * A host must delete raw text, and controlled copies of its ID, within 90 days, or earlier on an upheld request,
-  including logs, dead letters, replicas, restores and backfills. The ID is derived from the text, so it is personal
-  data where the text is. Audit and trace systems must never become permanent stores of content IDs. A receipt a client
-  keeps is outside this guarantee, and the notice says so.
-* Replay and restore must never resurrect an erased proposal. Suppression markers, where needed, use a per-edition,
-  host-owned HMAC key, never the public content ID; their purpose, retention, key rotation and replay window are
-  reviewed before enabling.
+  including logs, dead letters, replicas, restores and backfills. A record a curator approved, and its history, may
+  be kept past 90 days until a published snapshot includes it, unless an erasure is upheld. A backup that already
+  exists may keep deleted material until it expires at the end of its stated retention, which the notice gives. The
+  ID is derived from the text, so it is personal data where the text is. Audit and trace systems must never become
+  permanent stores of content IDs. A receipt a client keeps is outside this guarantee, and the notice says so.
+* A host repeats an upheld erasure whenever a restore may have brought the proposal back or a replay is known to
+  have recreated it. Where approvals can be replayed ("Approval"), it either suppresses recreation throughout the
+  replay window or repeats the erasure once every approval issued before the erasure can no longer reach `Commit`
+  and admitted writes have finished, accepting that a replay may recreate the proposal until then (go-mcpkit ADR
+  0005, "Replay within the lifetime"). A manual step is acceptable. Suppression markers, where a host uses them, use
+  a per-edition, host-owned HMAC key, never the public content ID; their purpose, retention, key rotation and replay
+  window are reviewed before enabling.
 * Partner text may contain anything a caller pastes: an edition tag does not make it permitted. A publisher must
   establish A.7 provenance for every fact it publishes from a suggestion.
 
@@ -853,7 +865,7 @@ confidential data; and that `suggest_word_meaning` explains words. The short des
 * has the person review the exact text beside the notice at approval, and its curators review every approved record
   before use;
 * commits the frozen staged record to its sink under the unchanged sink rules ("The sink"): create-only, atomic
-  uniqueness by edition and ID, one sink per edition, no identity stored with the record.
+  uniqueness by edition and ID, one sink per edition, no identity in the record ("Host obligations").
 
 == MCP tools
 
