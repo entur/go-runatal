@@ -110,7 +110,7 @@ stage := func(ctx context.Context, s runatal.Suggestion) (string, time.Time, err
 p, err := mcptool.Package(store, runatal.InternalView, mcptool.Options{StageSuggestion: stage})
 ```
 
-Build a second package without `SaveSuggestion` or `StageSuggestion` for the other endpoints. The contract lists what a host must have in place first: authorization, quotas, trusted clients and their conformance tests, the approval keys, no identity stored with the record, retention and deletion, and one sink per edition.
+Build a second package without `SaveSuggestion` or `StageSuggestion` for the other endpoints. The contract lists what a host must have in place first: authorization, quotas, trusted clients and their conformance tests, the approval keys, no identity in the record, retention and deletion, and one sink per edition.
 
 ## Contributing
 
