@@ -104,7 +104,7 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 		return Result{}, err
 	}
 	res := Result{NormalizedTerm: p.normalized, Candidates: []Candidate{}, Alternatives: []Candidate{}, Snapshot: e.meta}
-	v2 := e.v2()
+	v2 := e.meta.RulesVersion == rulesV2
 	var hits []int
 	if v2 {
 		if hits = e.words[p.normalized]; len(hits) > 0 {
@@ -161,9 +161,6 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 	slices.SortStableFunc(res.Alternatives, byRank)
 	return res, nil
 }
-
-// v2 reports whether the snapshot names the prototype-v2 rules profile.
-func (e *Engine) v2() bool { return e.meta.RulesVersion == rulesV2 }
 
 // dictionaryForms returns the term's lemma-based dictionary forms in order ("Matching"): for an all-capitals term
 // under prototype-v2 only its normalised tokens joined by one space, otherwise the whole-term lemma forms. Under

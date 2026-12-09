@@ -65,11 +65,8 @@ reads the environment, logs or keeps mutable package state.
    members (A.1).
 ** The schema major is part of every key, so streams of two majors can be published side by side while consumers
    migrate.
-** *Rules profiles.* For every supported schema minor, `rulesVersion` must be `prototype-v1` or `prototype-v2`,
-   `normalizationVersion` must be `nfc-casefold-v1`, and `weightPolicyVersion` must be `tiebreak-v1`. `Load` rejects
-   any other profile value with `ErrUnsupportedVersion`. The engine selects its matching, scoring and confidence from
-   the payload's `rulesVersion` and reports it in `Metadata.RulesVersion`. Profile selection applies independently of
-   schema evolution. A change introduced through an optional schema member that older readers must enforce requires a
+** *Rules profiles.* A.3 defines the accepted profile values. Profile selection applies independently of schema
+   evolution. A change introduced through an optional schema member that older readers must enforce requires a
    new major or a required capability.
 ** *Rollout of `prototype-v2`.* A reader before this one accepts only `prototype-v1` and refuses a `prototype-v2`
    payload with `ErrUnsupportedVersion`: a refresh store with a snapshot keeps serving it and reports
@@ -237,12 +234,11 @@ Confidence is a heuristic, not a probability.
 rankMillis = 1000 × ruleScore + ⌊240 × observed / 1000⌋ + ⌊250 × editorial / 1000⌋
 ----
 +
-`candidates` and `alternatives` are each ordered by `rankMillis`, descending, then concept ID. Weights add at most
-490, so they only order meanings of equal rule score. They never change ambiguity, the shortlist, confidence or the
-order of different rule scores.
-. *Ties.* After selection, order each output list by descending `rankMillis`, then ascending concept ID in byte order.
-  Equal `rankMillis` leaves concept ID as a display convention. Equal rule scores are a tie in the evidence: weights,
-  and then concept ID, order the tied meanings for display only.
+`candidates` and `alternatives` are each ordered by `rankMillis`, descending, then concept ID, ascending in byte order.
+Weights add at most 490, so they only order meanings of equal rule score. They never change ambiguity, the shortlist,
+confidence or the order of different rule scores.
+. *Ties.* Equal `rankMillis` leaves concept ID as a display convention. Equal rule scores are a tie in the evidence:
+  weights, and then concept ID, order the tied meanings for display only.
 
 === Rendering
 

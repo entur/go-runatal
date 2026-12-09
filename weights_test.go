@@ -227,7 +227,7 @@ func scoreOf(t *testing.T, res Result, id string) (int, string) {
 }
 
 // billettPayload: «billett» is the ticket's own preferred label, and an admitted label that passengers use for the
-// ticket check, the ticket machine and the ticket receipt (RANK_RULES Q2).
+// ticket check, the ticket machine and the ticket receipt.
 func billettPayload(rules string) obj {
 	p := withRules(testPayload(), rules)
 	p["standards"] = arr{}
