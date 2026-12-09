@@ -395,14 +395,19 @@ func (e *Engine) candidate(p *preparedQuery, s *sense, scratch *lookupScratch) C
 }
 
 // labelRows lists the written forms of s's concept (doc/contract.adoc, "Result") and adds the sources of each row to
-// d: the selected entry first and matched, then the concept's other visible entries in index order. A hidden
-// selected entry shows only its marker, form, language and status. Derived rows share the lookup's copy of the
+// d: the selected entry first and matched, then the concept's other visible entries in index order. Under
+// prototype-v1 a hidden selected entry shows only its marker, form, language and status; under prototype-v2 no
+// hidden entry is listed. Derived rows share the lookup's copy of the
 // standard vocabulary perspective IDs.
 func (e *Engine) labelRows(s *sense, scratch *lookupScratch, d *deps) []Label {
 	c := &e.concepts[s.concept]
+	v2 := e.meta.RulesVersion == rulesV2
 	rows := make([]Label, 0, c.endEntry-c.firstEntry)
 	row := func(ei, example int) {
 		en := &e.entries[ei]
+		if en.hidden && v2 {
+			return
+		}
 		l := Label{Matched: ei == s.entry, Form: en.form, Language: en.language, Status: en.status.String()}
 		d.add(en.sources, en.standardSources)
 		if en.hidden {

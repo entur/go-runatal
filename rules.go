@@ -26,7 +26,7 @@ const (
 func (s ruleStatus) String() string {
 	switch s {
 	case statusPref:
-		return "pref"
+		return "primary"
 	case statusPreferred:
 		return "preferred"
 	case statusAdmitted:

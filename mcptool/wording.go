@@ -37,6 +37,9 @@ const (
 		"and full set to true, which returns the full record within its list and byte limits: candidates and alternatives, the reasons behind each rule score, " +
 		"the written forms in labels, related meanings and detail_sources. If rivals still do not fit, report the ambiguity and candidates_omitted. " +
 		"When a row is ambiguous and the leading candidate's confidence.rule_margin is 0, report that the leading meanings tie on the rule score. " +
+		"Statuses: primary is the concept's own preferred label; preferred is a label that the perspectives it lists prefer, everyone when it lists none; " +
+		"admitted is an ordinary alternative, standard a name from a data standard, deprecated a form no longer recommended, and hidden a search aid " +
+		"for the same meaning: on the newer rules a hidden form is not shown just because it matched, and it is never a label row; it can still appear where it is also the preferred form. Older snapshots can show it in parentheses. For a deprecated match, use preferred_label (full) or text (short). " +
 		"Cite the sources. standard_pointers, when present, are not ranked " +
 		"meanings: the term is a class in a public transport data standard that the guide does not explain, so name the standard and show its " +
 		"documentation link unchanged. missing: true means the guide knows neither a meaning nor a standard pointer for the term: say so instead " +

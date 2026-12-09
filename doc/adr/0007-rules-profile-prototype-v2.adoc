@@ -39,10 +39,10 @@ are unchanged.
   standard-pointer lookup on `normalizedTerm`, then return a miss if there is no pointer. The capitals gate applies
   only to dictionary lookup. Phrase cues and rendering's same-word comparison use their existing lemma rules.
 . *A preferred label is used by every sender.* Award `sender` +2 once when the query names a sender and either the
-  entry is `pref` or the sender is in the entry's existing perspective list. The reason value is the sender ID. An
-  absent sender adds zero points, including when a recipient is named. The `pref` bonus is a scoring default. Label
+  entry is `primary` or the sender is in the entry's existing perspective list. The reason value is the sender ID. An
+  absent sender adds zero points, including when a recipient is named. The `primary` bonus is a scoring default. Label
   rows still report their stored perspectives, and derived entries use the `standardVocabulary` list.
-. *Status.* Score `pref` and effective `preferred` at 3, `admitted`, `standard` and `hidden` at 2, and `deprecated` at
+. *Status.* Score `primary` and effective `preferred` at 3, `admitted`, `standard` and `hidden` at 2, and `deprecated` at
   1. Score a stored `preferred` with a nonempty perspective list as `admitted` unless the query names a sender in that
   list. The status reason reports the effective status and the label row reports the stored status. Apply the other
   score contributions as before. To recommend a form for the selected meaning, use its `preferredLabel`
@@ -50,6 +50,20 @@ are unchanged.
 . *Sole referent.* After best-entry selection and referent collapse, a sole referent has `basis: sole-referent` and
   `ruleMargin: 0`. In `prototype-v1` its level is `medium`. In `prototype-v2` its level is `low` if the surviving
   entry's scoring reasons include `context-mismatch`, regardless of the total score, and `medium` otherwise.
+. *A hidden form is not shown.* A hidden label is a search aid (a misspelling, a foreign or internal spelling) and
+  keeps matching. Its form is not shown:
+** Rendering never uses a hidden matched entry as the gloss. The hidden *entry* is not shown, not its spelling: a form
+   published independently with the same spelling (the concept's own preferred label, a standard name, a translation or
+   another visible label) is still shown. In the preferred-term branch the gloss is the given form only when the entry
+   is not hidden and it is not the same word as the head. In the standard-term branch a hidden given form is skipped
+   and the next choice applies. The translation rule applies as before.
+** `labels` never lists a hidden entry, also when it is the selected one, so a meaning matched through a hidden form
+   has no `matched` row. `matchedForm`, the `hidden` status reason and `sources` are unchanged.
+** A hidden label that a curator marked `preferred` for the recipient stays eligible as the preferred form
+   (`official`): that is an explicit choice of display form, not a matched search aid.
+
+The status of a concept's own preferred label is reported as `primary` (formerly `pref`), under both profiles: the
+status names are output vocabulary of the reader and independent of `rulesVersion`.
 
 Unchanged on purpose:
 
@@ -73,6 +87,7 @@ Unchanged on purpose:
 * *A new confidence basis for a contradicted sole referent.* The level says it; the full record shows the reason.
 * *Lowering a sole referent's confidence when the phrase gives no cue.* Absence of a cue is not evidence, and no
   rule gives negative phrase points.
+* *Hidden forms stop matching.* A misspelling would become a miss and be recorded as a wanted word.
 * *Joining or splitting tokens so that a compact plural and a spaced form meet.* It would merge spellings a
   publisher gave different meanings. The publisher adds the plural as a label.
 
@@ -86,12 +101,14 @@ Unchanged on purpose:
   for a sender, and the lower base score of `deprecated` puts a deprecated form behind valid ones. Both affect ranking
   and other evidence can outweigh them. A contradicted single meaning says `low`.
 * A label whose form has punctuation is reachable by its exact spelling.
+* A misspelling or an internal spelling still finds the meaning without the answer repeating it.
 
 === Negative
 
 * Each rule gives a worse answer somewhere: a word shouted in capitals is no longer inflected; an exact punctuated
   entry now wins over the spaced form; a perspective's own meaning can fall behind the general concept by one point;
   with no sender, a scoped `preferred` label loses its lead.
+* A caller no longer sees which hidden spelling matched beyond its own term.
 * The engine carries two profiles until `prototype-v1` is retired.
 * Rollout is ordered: every host of an edition runs a reader with both profiles before the publisher names
   `prototype-v2`. An older reader refuses that payload; a refresh store keeps its previous snapshot, and a store

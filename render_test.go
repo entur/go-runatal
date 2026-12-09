@@ -225,7 +225,7 @@ func TestStandardVocabularyIndependentOfAddressWith(t *testing.T) {
 }
 
 // TestLabelRows checks the written forms of two meanings of the internal fixture, derived by hand from A.5 and
-// internalFixture. dated-service-journey's entries are datert avgang (pref, nb), tognummer (admitted, nb), DSJ
+// internalFixture. dated-service-journey's entries are datert avgang (primary, nb), tognummer (admitted, nb), DSJ
 // (admitted, abbreviationOf DatedServiceJourney) and the names derived from std-dsj: DatedServiceJourney and the
 // English dated service journey, both said by the standard vocabulary perspective developer. The matched DSJ comes
 // first. quay's hidden NSR:Quay is listed only when it is matched, and then only with its marker, form and status;
@@ -241,15 +241,15 @@ func TestLabelRows(t *testing.T) {
 		{Query{Term: "DSJ", Sender: "entur-internal"}, "dated-service-journey", []Label{
 			{Matched: true, Form: "DSJ", Status: "admitted", Type: LabelAbbreviation, AbbreviationOf: "DatedServiceJourney",
 				Perspectives: []string{"developer", "entur-internal"}},
-			{Form: "datert avgang", Language: "nb", Status: "pref"},
+			{Form: "datert avgang", Language: "nb", Status: "primary"},
 			{Form: "tognummer", Language: "nb", Status: "admitted"},
 			{Form: "DatedServiceJourney", Status: "standard", Type: LabelStandardName, Perspectives: dev},
 			{Form: "dated service journey", Language: "en", Status: "standard", Type: LabelTranslation, Perspectives: dev},
 		}},
 		{Query{Term: "NSR:Quay"}, "quay", []Label{
 			{Matched: true, Form: "NSR:Quay", Status: "hidden"},
-			{Form: "plattform", Language: "nb", Status: "pref"},
-			{Form: "platform", Language: "en", Status: "pref"},
+			{Form: "plattform", Language: "nb", Status: "primary"},
+			{Form: "platform", Language: "en", Status: "primary"},
 			{Form: "kai", Language: "nb", Status: "preferred", Perspectives: []string{"passenger"}, Contexts: []string{"mode-water"}},
 			{Form: "spor", Language: "nb", Status: "preferred", Perspectives: []string{"passenger", "customer-service"},
 				Contexts: []string{"mode-rail"}, Example: "toget går fra spor 3"},
@@ -279,7 +279,7 @@ func TestLabelRowSelection(t *testing.T) {
 		Contexts: []string{"mode-rail"}, Example: "toget går fra spor 3"}
 	stopp := Label{Form: "stopp", Language: "nb", Status: "admitted"}
 	upper := Label{Form: "STOPP", Language: "nb", Status: "deprecated", Example: "stopp alpha"}
-	plattform := Label{Form: "plattform", Language: "nb", Status: "pref"}
+	plattform := Label{Form: "plattform", Language: "nb", Status: "primary"}
 	derived := Label{Form: "Quay", Status: "standard", Type: LabelStandardName, Perspectives: []string{"developer"}}
 	matched := func(l Label) Label { l.Matched = true; return l }
 	cue := matched(upper)
@@ -338,5 +338,107 @@ func TestRelated(t *testing.T) {
 	if c := candidateFor(t, mustLoad(t, p), Query{Term: "plattform"}, "quay"); !slices.Equal(c.Related,
 		[]Related{{Kind: "related", ConceptID: "ferry", Term: "ferry"}}) {
 		t.Errorf("related %+v", c.Related)
+	}
+}
+
+// TestHiddenFormNotShown covers doc/contract.adoc, "Rendering" and "Result": a hidden label keeps matching under both
+// rules profiles, but prototype-v2 never shows the hidden entry as the gloss or as a label row. Expectations are
+// derived by hand from the payload below. quay (testPayload) has the preferred label plattform, the standard name
+// Quay and the labels spor (preferred for the passenger in mode-rail), stopp and the hidden misspelling plattfrom,
+// which has a source of its own. halt is a standardTerm concept: its head is the standard name Halt, which is also
+// its preferred form, and its preferred Bokmål label holdeplass is the translation.
+func TestHiddenFormNotShown(t *testing.T) {
+	payload := func(rules string, extra ...any) obj {
+		p := withRules(testPayload(), rules)
+		p["sources"] = append(p["sources"].(arr), obj{"id": "src-hidden", "title": "Source H", "audience": "internal", "classification": "internal"})
+		quay := conceptAt(p, 0)
+		quay["labels"] = append(quay["labels"].(arr), extra...)
+		p["standards"] = append(p["standards"].(arr), obj{"id": "std-halt", "iri": "https://netex-cen.eu/ontology#Halt",
+			"standard": "NeTEx", "name": "Halt", "english": "halt", "sourceIDs": arr{"src-a"}})
+		halt := conceptWith("halt", "holdeplass", obj{"id": "halt-holdplass", "form": "holdplass", "language": "nb", "kind": "hidden"})
+		halt["renderingMode"] = "standardTerm"
+		halt["anchors"] = arr{obj{"standardID": "std-halt", "kind": "exact"}}
+		p["concepts"] = append(concepts(p), halt)
+		return p
+	}
+	misspelling := obj{"id": "quay-plattfrom", "form": "plattfrom", "language": "nb", "kind": "hidden", "sourceIDs": arr{"src-hidden"}}
+	e1 := mustLoad(t, payload("prototype-v1", misspelling))
+	e2 := mustLoad(t, payload("prototype-v2", misspelling))
+	// Label rows of quay: v1 lists the hidden matched entry first, v2 lists no hidden entry, so it has no matched row.
+	spor := Label{Form: "spor", Language: "nb", Status: "preferred", Perspectives: []string{"passenger"},
+		Contexts: []string{"mode-rail"}, Example: "toget går fra spor 3"}
+	v2Rows := []Label{
+		{Form: "plattform", Language: "nb", Status: "primary"},
+		spor,
+		{Form: "stopp", Language: "nb", Status: "admitted"},
+		{Form: "Quay", Status: "standard", Type: LabelStandardName, Perspectives: []string{"developer"}},
+	}
+	v1Rows := slices.Concat([]Label{{Matched: true, Form: "plattfrom", Language: "nb", Status: "hidden"}}, v2Rows)
+	cases := []struct {
+		q, sender, concept string
+		v1, v2             string
+		rows               bool // also check quay's label rows
+	}{
+		// Preferred-term branch: the head is plattform; v1 glosses the hidden form, v2 does not.
+		{"plattfrom", "passenger", "quay", "Plattform (plattfrom)", "Plattform", true},
+		// Standard-term branch: the head is Quay. v1 glosses the hidden form; v2 skips it, and the next choice is the
+		// preferred form plattform, which is also the translation.
+		{"plattfrom", "developer", "quay", "Quay (plattfrom)", "Quay (plattform)", false},
+		// The preferred form is the head, so v2 has no gloss and the translation fills it.
+		{"holdplass", "developer", "halt", "Halt (holdplass)", "Halt (holdeplass)", false},
+	}
+	find := func(res Result, concept string) Candidate {
+		i := slices.IndexFunc(res.Candidates, func(c Candidate) bool { return c.ConceptID == concept })
+		if i < 0 {
+			t.Fatalf("no candidate %q in %+v", concept, res)
+		}
+		return res.Candidates[i]
+	}
+	for _, tc := range cases {
+		q := Query{Term: tc.q, Sender: tc.sender}
+		res1, err1 := e1.Lookup(q)
+		res2, err2 := e2.Lookup(q)
+		if err1 != nil || err2 != nil {
+			t.Fatal(err1, err2)
+		}
+		c1, c2 := find(res1, tc.concept), find(res2, tc.concept)
+		if c1.Text != tc.v1 || c2.Text != tc.v2 {
+			t.Errorf("%+v: text v1 %q, v2 %q; want %q, %q", q, c1.Text, c2.Text, tc.v1, tc.v2)
+		}
+		// The match is still reported: the matched form, the hidden status reason and the matched entry's own source.
+		if res2.MatchedForm != tc.q || !slices.Contains(c2.Reasons, Reason{Code: ReasonStatus, Value: "hidden", Points: 2}) {
+			t.Errorf("%+v: matched form %q, reasons %+v", q, res2.MatchedForm, c2.Reasons)
+		}
+		if tc.concept == "quay" && (!slices.Contains(sourceIDs(c1), "src-hidden") || !slices.Equal(sourceIDs(c1), sourceIDs(c2))) {
+			t.Errorf("%+v: sources v1 %v, v2 %v; want the same, with src-hidden", q, sourceIDs(c1), sourceIDs(c2))
+		}
+		if tc.rows && (!reflect.DeepEqual(c1.Labels, v1Rows) || !reflect.DeepEqual(c2.Labels, v2Rows)) {
+			t.Errorf("%+v: labels\n v1 %+v\n v2 %+v\nwant\n v1 %+v\n v2 %+v", q, c1.Labels, c2.Labels, v1Rows, v2Rows)
+		}
+	}
+
+	// The hidden entry is not shown, not its spelling: a form published independently with the same spelling is. A
+	// hidden plattform in mode-rail scores 2 + 2 (context match) against the preferred label's 3, so it wins; the
+	// preferred label plattform is still the head and its row is still listed, but unmatched.
+	same := obj{"id": "quay-plattform-hidden", "form": "plattform", "language": "nb", "kind": "hidden", "contexts": arr{"mode-rail"}}
+	e := mustLoad(t, payload("prototype-v2", same))
+	c := candidateFor(t, e, Query{Term: "plattform", Contexts: []string{"mode-rail"}}, "quay")
+	if !slices.Contains(c.Reasons, Reason{Code: ReasonStatus, Value: "hidden", Points: 2}) || c.Text != "Plattform" ||
+		!reflect.DeepEqual(c.Labels, v2Rows) {
+		t.Errorf("same spelling: text %q, reasons %+v, labels %+v", c.Text, c.Reasons, c.Labels)
+	}
+
+	// A hidden label that a curator marked preferred for the passenger is still the preferred form, and a visible
+	// given form is still the gloss when it is another word.
+	skilt := obj{"id": "quay-skilt", "form": "stoppskilt", "language": "nb", "kind": "hidden", "status": "preferred",
+		"perspectives": arr{"passenger"}}
+	for _, rules := range []string{"prototype-v1", "prototype-v2"} {
+		e := mustLoad(t, payload(rules, skilt))
+		for term, want := range map[string]string{"plattform": "Stoppskilt (plattform)", "stoppskilt": "Stoppskilt"} {
+			c := candidateFor(t, e, Query{Term: term, Sender: "passenger"}, "quay")
+			if c.Text != want || c.PreferredLabel != "stoppskilt" {
+				t.Errorf("%s %q: text %q, preferred label %q; want %q, stoppskilt", rules, term, c.Text, c.PreferredLabel, want)
+			}
+		}
 	}
 }

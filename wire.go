@@ -90,7 +90,7 @@ type wireConcept struct {
 	Relations       []wireRelation  `json:"relations"`
 }
 
-// wirePrefLabel is a preferred label: a lookup form with status "pref" and a rendering fallback. At most one per
+// wirePrefLabel is a preferred label: a lookup form with status "primary" and a rendering fallback. At most one per
 // language per concept.
 type wirePrefLabel struct {
 	ID        string `json:"id"`

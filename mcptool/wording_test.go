@@ -3,6 +3,7 @@ package mcptool
 import (
 	"encoding/json"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -101,6 +102,27 @@ func TestWording(t *testing.T) {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s lacks %q", name, want)
 			}
+		}
+	}
+	// Both long descriptions and the two schema descriptions that carry a status name the six statuses.
+	field := func(typ reflect.Type, name string) string {
+		f, ok := typ.FieldByName(name)
+		if !ok {
+			t.Fatalf("%s has no field %s", typ, name)
+		}
+		return f.Tag.Get("jsonschema")
+	}
+	for name, text := range map[string]string{"internal description": internalDescription, "partner description": partnerDescription,
+		"reasons[].value": field(reflect.TypeFor[reason](), "Value"), "labels[].status": field(reflect.TypeFor[label](), "Status")} {
+		for _, want := range []string{"primary", "preferred", "admitted", "standard", "deprecated", "hidden"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s lacks the status %q", name, want)
+			}
+		}
+	}
+	for name, text := range map[string]string{"internal description": internalDescription, "partner description": partnerDescription} {
+		if !strings.Contains(text, "use preferred_label (full) or text (short)") {
+			t.Errorf("%s does not say which form to use for a deprecated match", name)
 		}
 	}
 	// The literal is the contract's, word for word; it names no query text.

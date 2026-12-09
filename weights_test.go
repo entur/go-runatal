@@ -241,7 +241,7 @@ func billettPayload(rules string) obj {
 	return p
 }
 
-// TestSenderPoints: under prototype-v2 a pref entry gets the sender points whenever the query names a sender; other
+// TestSenderPoints: under prototype-v2 a primary entry gets the sender points whenever the query names a sender; other
 // entries, as under prototype-v1, when the sender is in their perspectives.
 func TestSenderPoints(t *testing.T) {
 	// Passenger: v1 ticket 3, the tagged three 2 + 2 = 4; v2 ticket 3 + 2 = 5. All within one point of the top.
@@ -268,9 +268,9 @@ func TestSenderPoints(t *testing.T) {
 				t.Errorf("%s: %s scores %d, want 4", rules, id, score)
 			}
 		}
-		// The matched label row keeps the stored status and perspectives: pref, none.
+		// The matched label row keeps the stored status and perspectives: primary, none.
 		for _, c := range res.Candidates {
-			if c.ConceptID == "ticket" && (c.Labels[0].Status != "pref" || c.Labels[0].Perspectives != nil) {
+			if c.ConceptID == "ticket" && (c.Labels[0].Status != "primary" || c.Labels[0].Perspectives != nil) {
 				t.Errorf("%s: ticket label row %+v", rules, c.Labels[0])
 			}
 		}
@@ -341,7 +341,7 @@ func TestStatusPoints(t *testing.T) {
 		for id, want := range map[string]struct {
 			score  int
 			status string
-		}{"pf": {3, "pref"}, "pd": {3, "preferred"}, "ad": {2, "admitted"}, "st": {2, "standard"}, "hd": {2, "hidden"},
+		}{"pf": {3, "primary"}, "pd": {3, "preferred"}, "ad": {2, "admitted"}, "st": {2, "standard"}, "hd": {2, "hidden"},
 			"dp": {deprecated, "deprecated"}} {
 			if score, status := scoreOf(t, res, id); score != want.score || status != want.status {
 				t.Errorf("%s: %s scores %d (%s), want %d (%s)", rules, id, score, status, want.score, want.status)

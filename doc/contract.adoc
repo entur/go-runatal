@@ -151,7 +151,7 @@ Each hit gets an integer rule score, the sum of these contributions, each record
 |===
 | Reason `code` | Points | Rule
 
-| `status` | 3 or 2 | 3 for status `pref` (a preferred label) and `preferred`; 2 for `admitted`, `standard`,
+| `status` | 3 or 2 | 3 for status `primary` (the concept's own preferred label) and `preferred`; 2 for `admitted`, `standard`,
 `deprecated` and `hidden`. A label with status `preferred` and a nonempty `perspectives` list scores as `admitted`
 when the query has a sender that is not in that list. `value` is the status scored.
 | `sender` | +2 | The query's sender is in the entry's perspectives. `value` is the sender's ID.
@@ -163,20 +163,41 @@ when the query has a sender that is not in that list. `value` is the status scor
 
 Reasons appear in the order of the table.
 
-*`prototype-v2`.* The `context-match`, `context-mismatch`, `example-cue` and `same-domain` rows are unchanged.
+*`prototype-v2`.* The `context-match`, `context-mismatch`, `example-cue` and `same-domain` rows are unchanged. `prototype-v2`
+also does not show a hidden form: "Rendering" and "Result" give the head, the gloss and the `labels` rule.
 
 [cols="1,1,4"]
 |===
 | Reason `code` | Points | Rule
 
-| `status` | 3, 2 or 1 | Score `pref` and effective `preferred` at 3, `admitted`, `standard` and `hidden` at 2, and
+| `status` | 3, 2 or 1 | Score `primary` and effective `preferred` at 3, `admitted`, `standard` and `hidden` at 2, and
 `deprecated` at 1. Score a stored `preferred` with a nonempty perspective list as `admitted` unless the query names a
 sender in that list. The status reason reports the effective status and the label row reports the stored status.
-| `sender` | +2 | Award `sender` +2 once when the query names a sender and either the entry is `pref` or the sender is
+| `sender` | +2 | Award `sender` +2 once when the query names a sender and either the entry is `primary` or the sender is
 in the entry's existing perspective list. The reason value is the sender ID. An absent sender adds zero points,
-including when a recipient is named. The `pref` bonus is a scoring default. Label rows still report their stored
+including when a recipient is named. The `primary` bonus is a scoring default. Label rows still report their stored
 perspectives, and derived entries use the `standardVocabulary` list.
 |===
+
+*Status values.* The reader reports a status as one of six names. The names are output vocabulary of the reader,
+independent of `rulesVersion`; only `preferred`, `admitted` and `deprecated` are also values a publisher writes
+(A.3).
+
+[cols="1,4"]
+|===
+| Status | Meaning
+
+| `primary` | The concept's own preferred label (`preferredLabels[]`).
+| `preferred` | A label preferred by the perspectives it lists, by everyone when it lists none.
+| `admitted` | An ordinary alternative.
+| `standard` | A name derived from a standard the concept is anchored to (A.5).
+| `deprecated` | A form no longer recommended. Use the meaning's `preferredLabel` instead.
+| `hidden` | A search aid for the same meaning: it matches. Under `prototype-v2` it is not shown. Under `prototype-v1` a
+matched hidden entry is the matched row and its given form can be shown as the gloss ("Rendering" says when).
+|===
+
+The `value` of a `status` reason is the status scored for this query, which can differ from the stored one; the
+`status` of a label row is the stored one.
 
 Apply the other score contributions as before. To recommend a form for the selected meaning, use its
 `preferredLabel` (`preferred_label` in a full tool row). The short row uses the existing rendered `text`.
@@ -255,9 +276,17 @@ best entry's contexts.
   whole-term lemma form.
 ** When the recipient's perspective has `addressWith: standardTerm` and the concept has a standard display, the head
    is the standard name. The gloss is the given form when it is the same word as neither the head nor the preferred
-   form; otherwise the preferred form when it is not the same word as the head; otherwise there is none.
-** Otherwise the head is the preferred form, and the gloss is the given form when the entry is hidden or the given
-   form is not the same word as the head.
+   form; otherwise the preferred form when it is not the same word as the head; otherwise there is none. Under
+   `prototype-v2` a hidden given form is never the gloss and the next choice applies.
+** Otherwise the head is the preferred form. Under `prototype-v1` the gloss is the given form when the entry is hidden
+   or the given form is not the same word as the head. Under `prototype-v2` the gloss is the given form when the
+   entry is not hidden and the given form is not the same word as the head.
++
+Under `prototype-v2` the hidden *entry* is a search aid and is not shown: it is never the gloss. A form published
+independently with the same spelling (the concept's own preferred label, a standard name, a translation or another
+visible label) is still shown. A hidden label that a curator marked
+`preferred` for the recipient stays eligible as the preferred form: that is a chosen display form, not a matched
+search aid.
 . *Translation.* When the head is exactly the standard name and the concept's `nb` preferred label has another
   normalised form, that label is the translation. It replaces the gloss when there is none or the gloss is the same
   word as the translation.
@@ -293,9 +322,13 @@ language), `ruleScore`, `observed`, `editorial`, `rankMillis`, `reasons` (`code`
 
 *Labels* (`labels`) are the written forms of the meaning's concept, one row per lookup entry (A.5). The entry selected
 for this meaning by A.5 comes first and is the only row with `matched: true`. List the remaining visible lookup entries
-in A.5 order. A hidden winner carries only the marker, form, optional language and stored status. Other rows use the
-entry's stored status, usage IDs and one example when available. The matched visible row uses its cue-winning example
-when one contributed to scoring. Otherwise use the first example. A hidden entry that is not the winner is not listed.
+in A.5 order. Under `prototype-v1` a hidden winner carries only the marker, form, optional language and stored
+status, and a hidden entry that is not the winner is not listed. Under `prototype-v2` no hidden entry is listed, also
+when it is the winner (a row published independently with the same spelling still is), so a meaning matched through a
+hidden form has no `matched` row, while `matchedForm` and the
+`hidden` status reason still show the match, and its sources stay in `sources`. Other rows use the entry's stored
+status, usage IDs and one example when available. The matched visible row uses its cue-winning example when one
+contributed to scoring. Otherwise use the first example.
 
 [cols="2,5"]
 |===
@@ -304,15 +337,15 @@ when one contributed to scoring. Otherwise use the first example. A hidden entry
 | `matched` | True on the first row only; omitted otherwise.
 | `form` | The entry's stored form.
 | `language` | The label's language; `en` for a derived English name; omitted when absent.
-| `status` | The entry's stored status (A.5): `pref`, `preferred`, `admitted`, `deprecated`, `hidden` or `standard`,
-never the effective status scored (a scoped `preferred` scored as `admitted`).
+| `status` | The entry's stored status (A.5): `primary`, `preferred`, `admitted`, `deprecated`, `hidden` or `standard`
+(the table in "Rule score"), never the effective status scored (a scoped `preferred` scored as `admitted`).
 | `type` | `standard-name` for a derived name, `translation` for a derived English name and `abbreviation` for a label
 with `abbreviationOf` (A.3); omitted otherwise. Schema 1 does not say whether another curated label is a synonym or a
 translation, and the engine does not guess.
 | `abbreviationOf` | The written-out form of an abbreviation; omitted when unset.
 | `perspectives`, `contexts` | The IDs of the label's perspectives and contexts in the order of `perspectives[]` and
 `contexts[]`; for a derived entry the `standardVocabulary` perspectives and no contexts. Omitted when empty. The
-`prototype-v2` sender bonus of a `pref` entry adds no perspective.
+`prototype-v2` sender bonus of a `primary` entry adds no perspective.
 | `example` | One example text, as above; omitted when the entry has none.
 |===
 
@@ -1187,10 +1220,11 @@ A meaning:
 |===
 
 A candidate projects up to six label rows and six relations. An alternative shows only the marker, form, language,
-status, type and expansion of its matched row, where present. Its relation list is empty. Count omitted labels,
-relations, detail sources, perspectives and contexts as the eligible list length minus the emitted length: the length
-of the Go list, so an alternative counts every row but its first, every relation, and every perspective and context
-of its row. Both kinds of meaning project `detail_sources` alike.
+status, type and expansion of its matched row, where present; its first row is shown only when it is marked
+`matched`, so an alternative whose winner is a hidden entry under `prototype-v2` has `labels: []`. Its relation list
+is empty. Count omitted labels, relations, detail sources, perspectives and contexts as the eligible list length minus
+the emitted length: the length of the Go list, so an alternative counts every row it does not show, every relation,
+and every perspective and context of its row. Both kinds of meaning project `detail_sources` alike.
 
 A label row (`labels[]`):
 
@@ -1265,6 +1299,7 @@ rich sources: 14 + 26,121 | 26,135
 +
 The full payload can reach 48,640 with further fitted items. The wrapper is part of the budget a full row fills: a full
 row's first candidate or first pointer is always shown.
+* The fit is by encoded bytes, so the wording of a value, a status name included, can move where a full row stops.
 * In the tool, a label row or relation can therefore be shown while its source is only counted in
   `detail_sources_omitted` or `sources_omitted`; the Go result always has both lists in full.
 
@@ -1599,7 +1634,7 @@ the whole snapshot.
 
 Entries are built per concept, in this order:
 
-. *Preferred labels*, in array order. Status `pref`; the entry ID is the label `id`.
+. *Preferred labels*, in array order. Status `primary`; the entry ID is the label `id`.
 . *Labels*, in array order. Status is the label's status, or `hidden` for a hidden label; the entry ID is the label
   `id`.
 . *Derived entries*, from all `exact` anchors in array order and then all `close` anchors in array order. For each,
