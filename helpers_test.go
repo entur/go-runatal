@@ -162,3 +162,24 @@ func documented(id, scheme, name string) obj {
 }
 
 func addStandards(p obj, s ...any) { p["standards"] = append(p["standards"].(arr), s...) }
+
+// withRules sets the payload's rules profile, so that the same entries can be loaded under both profiles.
+func withRules(p obj, rules string) obj {
+	p["rulesVersion"] = rules
+	return p
+}
+
+// conceptWith returns a concept in scheme pt sourced by src-a, with one Bokmål preferred label and the given labels.
+func conceptWith(id, pref string, labels ...any) obj {
+	return obj{"id": id, "scheme": "pt", "sourceIDs": arr{"src-a"}, "renderingMode": "preferredTerm",
+		"preferredLabels": arr{obj{"id": id + "-nb", "form": pref, "language": "nb"}}, "labels": labels}
+}
+
+// labelOf returns an alternative label of form with the given extra fields.
+func labelOf(id, form string, fields obj) obj {
+	l := obj{"id": id, "form": form, "language": "nb", "kind": "alternative"}
+	for k, v := range fields {
+		l[k] = v
+	}
+	return l
+}

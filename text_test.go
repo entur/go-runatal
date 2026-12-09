@@ -122,6 +122,90 @@ func TestLookupNorwegianForms(t *testing.T) {
 	}
 }
 
+// TestAllCapitals: at least one letter and every letter Lu; digits, marks, spaces and punctuation are ignored, and a
+// titlecase (Lt), lowercase or uncased (Lo) letter fails.
+func TestAllCapitals(t *testing.T) {
+	for s, want := range map[string]bool{
+		"PSA": true, "ÅSA 42": true, "PSA RUTA": true, "A\u030aSA-42": true, "ΣΊΣΥΦΟΣ": true, "NSR:QUAY:7": true,
+		"42": false, "!!!": false, "ǅA": false, "PSA 路": false, "PSA ruta": false, "Psa": false, "ß": false,
+	} {
+		if allCapitals(s) != want {
+			t.Errorf("allCapitals(%q) != %v", s, want)
+		}
+	}
+}
+
+// TestLookupMatchingProfiles runs the same entries under both rules profiles ("Matching"). Under prototype-v1 the
+// term's lemma forms are tried; under prototype-v2 the whole key first, then for an all-capitals term only its
+// normalised tokens joined by one space, otherwise the lemma forms; under both the pointer lookup and the miss follow.
+// Each expectation is derived from the suffix table and the indexed forms below.
+func TestLookupMatchingProfiles(t *testing.T) {
+	payload := func(rules string, extra ...any) obj {
+		p := withRules(testPayload(), rules)
+		p["standards"] = arr{documented("psx", "NeTEx", "PSX")} // unanchored, so a pointer
+		p["concepts"] = append(arr{
+			conceptWith("ps", "PS"), conceptWith("rute", "rute"), conceptWith("ps-rute", "PS rute"),
+			conceptWith("ps-lo", "PS 路"), conceptWith("as-42", "Ås 42"),
+			conceptWith("dag-rute-rare", "dag-rute"), conceptWith("dag-rute", "dag rute"),
+			conceptWith("sj-compact", "ServiceJourney"), conceptWith("sj-spaced", "service journey"),
+		}, extra...)
+		return p
+	}
+	type hit struct{ form, concept string } // form "" is a miss
+	cases := []struct {
+		term   string
+		v1, v2 hit
+	}{
+		{"PSA", hit{"ps", "ps"}, hit{}},                                    // v1 strips a; v2 tries only psa
+		{"ruta", hit{"rute", "rute"}, hit{"rute", "rute"}},                 // mixed case: a -> e under both
+		{"RUTA", hit{"rute", "rute"}, hit{}},                               // all capitals: not inflected
+		{"PSA RUTA", hit{"ps rute", "ps-rute"}, hit{}},                     // several tokens, all capitals
+		{"PSA ruta", hit{"ps rute", "ps-rute"}, hit{"ps rute", "ps-rute"}}, // a lowercase letter: lemma forms
+		{"PSA 路", hit{"ps 路", "ps-lo"}, hit{"ps 路", "ps-lo"}},              // an uncased letter: lemma forms
+		{"ÅSEN 42", hit{"ås 42", "as-42"}, hit{}},                          // uppercase Unicode with digits: en is not stripped
+		{"Åsen 42", hit{"ås 42", "as-42"}, hit{"ås 42", "as-42"}},
+		{"A\u030aS-42", hit{"ås 42", "as-42"}, hit{"ås 42", "as-42"}},               // v2: the joined normalised tokens
+		{"dag-rute", hit{"dag rute", "dag-rute"}, hit{"dag-rute", "dag-rute-rare"}}, // v2: the exact whole key wins
+		{"dag rute", hit{"dag rute", "dag-rute"}, hit{"dag rute", "dag-rute"}},
+		{"ServiceJourneys", hit{"servicejourney", "sj-compact"}, hit{"servicejourney", "sj-compact"}}, // s stripped
+		{"service journeys", hit{"service journey", "sj-spaced"}, hit{"service journey", "sj-spaced"}},
+	}
+	for _, rules := range []string{"prototype-v1", "prototype-v2"} {
+		e := mustLoadMinor1(t, payload(rules))
+		for _, tc := range cases {
+			want := tc.v1
+			if rules == "prototype-v2" {
+				want = tc.v2
+			}
+			res, err := e.Lookup(Query{Term: tc.term})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := hit{form: res.MatchedForm}
+			if len(res.Candidates) > 0 {
+				got.concept = res.Candidates[0].ConceptID
+			}
+			if got != want || res.Missing != (want.form == "") || res.StandardPointers != nil {
+				t.Errorf("%s %q: %+v, missing %v; want %+v", rules, tc.term, got, res.Missing, want)
+			}
+		}
+		// The pointer lookup and the miss follow the dictionary probes.
+		res, err := e.Lookup(Query{Term: "PSX"})
+		if err != nil || res.Missing || res.MatchedForm != "psx" || len(res.StandardPointers) != 1 || len(res.Candidates) != 0 {
+			t.Errorf("%s PSX: %v, %+v; want a pointer", rules, err, res)
+		}
+		res, err = e.Lookup(Query{Term: "QQQ"})
+		if err != nil || !res.Missing || res.MatchedForm != "" {
+			t.Errorf("%s QQQ: %v, %+v; want a miss", rules, err, res)
+		}
+		// With an exact PSA entry, PSA hits it under both profiles.
+		res, err = mustLoadMinor1(t, payload(rules, conceptWith("psa", "PSA"))).Lookup(Query{Term: "PSA"})
+		if err != nil || res.MatchedForm != "psa" || !slices.Equal(ids(res.Candidates), []string{"psa"}) {
+			t.Errorf("%s PSA with an exact entry: %v, %+v", rules, err, res)
+		}
+	}
+}
+
 func TestLookupNoMatch(t *testing.T) {
 	e := mustInternal(t)
 	for _, term := range []string{"finnesikke", "!!!", "​"} {

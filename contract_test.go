@@ -95,6 +95,26 @@ func TestLoadValid(t *testing.T) {
 	}
 }
 
+// TestLoadRulesProfiles: both rules profiles load and are reported; under either, an unknown value in any profile slot
+// is refused.
+func TestLoadRulesProfiles(t *testing.T) {
+	for _, rules := range []string{"prototype-v1", "prototype-v2"} {
+		if got := mustLoad(t, withRules(testPayload(), rules)).Metadata().RulesVersion; got != rules {
+			t.Errorf("%s: RulesVersion = %q", rules, got)
+		}
+		for field, value := range map[string]string{"normalizationVersion": "nfkc", "weightPolicyVersion": "additive"} {
+			p := withRules(testPayload(), rules)
+			p[field] = value
+			_, err := loadBytes(marshal(t, p))
+			wantErr(t, err, ErrUnsupportedVersion)
+		}
+	}
+	for _, rules := range []string{"prototype-v3", "Prototype-v2", "prototype-v2 ", ""} {
+		_, err := loadBytes(marshal(t, withRules(testPayload(), rules)))
+		wantErr(t, err, ErrUnsupportedVersion)
+	}
+}
+
 func TestLoadEmptySnapshot(t *testing.T) {
 	p := testPayload()
 	for _, k := range []string{"sources", "perspectives", "contexts", "schemes", "standards", "concepts"} {
@@ -201,7 +221,7 @@ func TestLoadRejects(t *testing.T) {
 	}{
 		{"unknown major", set(root, "schemaMajor", 2), ErrUnsupportedVersion},
 		{"unknown capability", set(root, "requiredCapabilities", arr{"x"}), ErrUnsupportedVersion},
-		{"unknown rules profile", set(root, "rulesVersion", "prototype-v2"), ErrUnsupportedVersion},
+		{"unknown rules profile", set(root, "rulesVersion", "prototype-v3"), ErrUnsupportedVersion},
 		{"unknown normalization profile", set(root, "normalizationVersion", "nfkc"), ErrUnsupportedVersion},
 		{"unknown weight policy", set(root, "weightPolicyVersion", "additive"), ErrUnsupportedVersion},
 		{"header mismatch: sequence", set(root, "sequence", 8), ErrInvalidSnapshot},

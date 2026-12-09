@@ -187,6 +187,20 @@ func (v vocabulary) lemmatize(text string) []string {
 	return forms
 }
 
+// allCapitals reports whether s has a letter and every letter is uppercase (Lu); other runes are ignored.
+func allCapitals(s string) bool {
+	letter := false
+	for _, r := range s {
+		if unicode.IsLetter(r) {
+			if !unicode.IsUpper(r) {
+				return false
+			}
+			letter = true
+		}
+	}
+	return letter
+}
+
 // sameWord reports whether a and b share a lemmatised form (the render-time "same word" test).
 func (v vocabulary) sameWord(a, b string) bool {
 	fa := v.lemmatize(a)

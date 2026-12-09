@@ -1,0 +1,99 @@
+= 7. Rules profile `prototype-v2`
+
+== Status
+
+Accepted, 2026-12-09.
+
+== Context
+
+A field test of the lookup found answers that were wrong and still carried `medium` confidence:
+
+* An abbreviation written in capitals was inflected like a Norwegian noun: a final `A` was stripped as a definite
+  form, and the term matched a shorter abbreviation.
+* Sender points went only to labels tagged with a perspective. A concept's own preferred label has no such tag, so
+  for a query with a sender the concept named by the word came last.
+* A label `preferred` for one perspective scored as preferred for everyone when the query had no sender.
+* A deprecated label scored like an admitted one.
+* A word with one known meaning got `medium` even when the query's contexts spoke against it.
+
+Since the tool answers with the best candidate only by default (ADR 0006), the first candidate and its confidence
+carry more weight than before.
+
+A snapshot names its `rulesVersion`, and a reader refuses a value it does not implement.
+
+== Decision
+
+A new rules profile, `prototype-v2`. The loader accepts `prototype-v1` and `prototype-v2` and the engine applies the
+rules its payload names for as long as it lives. `prototype-v1` is unchanged. `nfc-casefold-v1` and `tiebreak-v1`
+are unchanged.
+
+`prototype-v2` differs from `prototype-v1` in these rules:
+
+. *Whole key first, and capitals are not inflected.* In `prototype-v2`, validate the query and first probe the
+  dictionary with `normalizedTerm`. On a miss, test the original `Query.Term` before NFC and case folding. A term is
+  all capitals when it contains at least one Unicode letter (`L`) and every letter is in category `Lu`. Ignore
+  nonletters, including digits, marks, spaces and punctuation. Titlecase and uncased letters fail the test. For an
+  all-capitals term the sole fallback dictionary form is the normalised tokens joined by one U+0020. Otherwise try
+  the existing ordered, bounded whole-term lemma forms. Skip a repeat of `normalizedTerm`. The first dictionary key
+  with entries is `matchedForm` and supplies all the hits. If all dictionary probes miss, try the existing
+  standard-pointer lookup on `normalizedTerm`, then return a miss if there is no pointer. The capitals gate applies
+  only to dictionary lookup. Phrase cues and rendering's same-word comparison use their existing lemma rules.
+. *A preferred label is used by every sender.* Award `sender` +2 once when the query names a sender and either the
+  entry is `pref` or the sender is in the entry's existing perspective list. The reason value is the sender ID. An
+  absent sender adds zero points, including when a recipient is named. The `pref` bonus is a scoring default. Label
+  rows still report their stored perspectives, and derived entries use the `standardVocabulary` list.
+. *Status.* Score `pref` and effective `preferred` at 3, `admitted`, `standard` and `hidden` at 2, and `deprecated` at
+  1. Score a stored `preferred` with a nonempty perspective list as `admitted` unless the query names a sender in that
+  list. The status reason reports the effective status and the label row reports the stored status. Apply the other
+  score contributions as before. To recommend a form for the selected meaning, use its `preferredLabel`
+  (`preferred_label` in a full tool row). The short row uses the existing rendered `text`.
+. *Sole referent.* After best-entry selection and referent collapse, a sole referent has `basis: sole-referent` and
+  `ruleMargin: 0`. In `prototype-v1` its level is `medium`. In `prototype-v2` its level is `low` if the surviving
+  entry's scoring reasons include `context-mismatch`, regardless of the total score, and `medium` otherwise.
+
+Unchanged on purpose:
+
+* *Ties.* Status is already in the score, and entry order and scheme carry no evidence between concepts. When two or
+  more surviving referents tie for the highest rule score, `ambiguous` is true and the leading candidate's
+  `ruleMargin` is 0. A one-point lead is also ambiguous. After selection, order each output list by descending
+  `rankMillis`, then ascending concept ID in byte order. Equal `rankMillis` leaves concept ID as a display convention.
+  Equal scores among alternatives do not make the result ambiguous. The tool's long description gains "When a row is
+  ambiguous and the leading candidate's `confidence.rule_margin` is 0, report that the leading meanings tie on the
+  rule score."; the short description's ambiguity and citation sentence becomes "If ambiguous, report it and rule
+  ties at margin 0. Cite sources." The short row carries the margin, and the full row carries `rank_millis` for
+  comparing the display order.
+* *The same-domain cue.* It tells schemes apart, not concepts within one.
+* *Result fields.* No field is added.
+
+== Alternatives rejected
+
+* *Replace `prototype-v1`.* Hosts and the publisher would have to switch at the same moment.
+* *A capitals rule per token.* It needs the original spelling aligned with the folded tokens. The whole-term rule
+  reads the term once; a mixed term such as an abbreviation followed by a lowercase word still inflects.
+* *A new confidence basis for a contradicted sole referent.* The level says it; the full record shows the reason.
+* *Lowering a sole referent's confidence when the phrase gives no cue.* Absence of a cue is not evidence, and no
+  rule gives negative phrase points.
+* *Joining or splitting tokens so that a compact plural and a spaced form meet.* It would merge spellings a
+  publisher gave different meanings. The publisher adds the plural as a label.
+
+== Consequences
+
+=== Positive
+
+* An all-capitals query can match the whole key, the joined normalised tokens or an exact standard pointer without
+  suffix stripping.
+* Two score contributions change: the `sender` bonus on a concept's preferred label lets the word's own concept lead
+  for a sender, and the lower base score of `deprecated` puts a deprecated form behind valid ones. Both affect ranking
+  and other evidence can outweigh them. A contradicted single meaning says `low`.
+* A label whose form has punctuation is reachable by its exact spelling.
+
+=== Negative
+
+* Each rule gives a worse answer somewhere: a word shouted in capitals is no longer inflected; an exact punctuated
+  entry now wins over the spaced form; a perspective's own meaning can fall behind the general concept by one point;
+  with no sender, a scoped `preferred` label loses its lead.
+* The engine carries two profiles until `prototype-v1` is retired.
+* Rollout is ordered: every host of an edition runs a reader with both profiles before the publisher names
+  `prototype-v2`. An older reader refuses that payload; a refresh store keeps its previous snapshot, and a store
+  without one stays unavailable. To roll back, republish `prototype-v1` content under a higher sequence and verify
+  that the affected hosts have installed it before reverting their readers.

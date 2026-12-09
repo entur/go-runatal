@@ -1,11 +1,12 @@
 package runatal
 
-// The prototype-v1 rules profile (status ranks and scoring) and the tiebreak-v1 weight policy (doc/contract.adoc, "Engine and
-// scoring").
+// The prototype-v1 and prototype-v2 rules profiles (status ranks and scoring) and the tiebreak-v1 weight policy
+// (doc/contract.adoc, "Engine and scoring").
 
 // Snapshot profiles this version implements. A payload naming any other value is refused.
 const (
-	rulesProfile         = "prototype-v1"
+	rulesV1              = "prototype-v1"
+	rulesV2              = "prototype-v2"
 	normalizationProfile = "nfc-casefold-v1"
 	weightPolicyProfile  = "tiebreak-v1"
 )
@@ -41,10 +42,13 @@ func (s ruleStatus) String() string {
 	}
 }
 
-// rank is the status's base rule score.
-func (s ruleStatus) rank() int {
-	if s == statusPref || s == statusPreferred {
+// rank is the status's base rule score; v2 selects prototype-v2.
+func (s ruleStatus) rank(v2 bool) int {
+	switch {
+	case s == statusPref || s == statusPreferred:
 		return 3
+	case s == statusDeprecated && v2:
+		return 1
 	}
 	return 2
 }

@@ -252,7 +252,7 @@ type Related struct {
 // ReasonCode names one contribution to a rule score.
 type ReasonCode string
 
-// Reason codes (prototype-v1 rules).
+// Reason codes (prototype-v1 and prototype-v2 rules).
 const (
 	ReasonStatus          ReasonCode = "status"           // base score of the entry's status (Value names it)
 	ReasonSender          ReasonCode = "sender"           // the sender uses this word (Value is the sender)
@@ -285,7 +285,7 @@ type ConfidenceBasis string
 // Confidence bases.
 const (
 	BasisAmbiguous     ConfidenceBasis = "ambiguous"          // several referents within the rule gap: low
-	BasisSoleReferent  ConfidenceBasis = "sole-referent"      // the only known referent: medium
+	BasisSoleReferent  ConfidenceBasis = "sole-referent"      // the only known referent: medium (prototype-v2: low on a context mismatch)
 	BasisMarginWithCue ConfidenceBasis = "margin-with-cue"    // clear rule lead supported by an example or context: high
 	BasisMarginNoCue   ConfidenceBasis = "margin-without-cue" // clear rule lead without such a cue: medium
 	BasisAlternative   ConfidenceBasis = "alternative"        // outside the shortlist: low

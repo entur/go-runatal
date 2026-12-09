@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -89,13 +90,14 @@ type sense struct {
 
 // Lookup suggests the meanings of q.Term. It returns ErrInvalidInput for a query that breaks the input rules.
 //
-// When no whole-term lemma form has entries, the normalised whole term is compared with the names of the documented
-// standard classes no concept anchors strongly; a hit returns them as StandardPointers, otherwise the term is missing.
+// When no dictionary form of the term has entries, the normalised whole term is compared with the names of the
+// documented standard classes no concept anchors strongly; a hit returns them as StandardPointers, otherwise the term
+// is missing.
 //
-// Scoring (prototype-v1): the first whole-term lemma form found in the index selects the
-// entries; each entry is scored by status, sender, context, example cue and same-domain cue; the best entry per
-// concept wins (first on ties); concepts sharing a first exact anchor collapse to the best one. Ambiguity and the
-// shortlist come from the integer rule score; weights only order candidates through rankMillis.
+// Scoring (the snapshot's rules profile): the first dictionary form found in the index selects the entries; each
+// entry is scored by status, sender, context, example cue and same-domain cue; the best entry per concept wins (first
+// on ties); concepts sharing a first exact anchor collapse to the best one. Ambiguity and the shortlist come from the
+// integer rule score; weights only order candidates through rankMillis.
 func (e *Engine) Lookup(q Query) (Result, error) {
 	p, err := e.prepareQuery(q)
 	if err != nil {
@@ -103,7 +105,7 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 	}
 	res := Result{NormalizedTerm: p.normalized, Candidates: []Candidate{}, Alternatives: []Candidate{}, Snapshot: e.meta}
 	var hits []int
-	for _, form := range e.vocab.lemmatize(p.term) {
+	for _, form := range e.dictionaryForms(&p) {
 		if h, ok := e.words[form]; ok {
 			res.MatchedForm, hits = form, h
 			break
@@ -122,7 +124,8 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 		}
 		return res, nil
 	}
-	ranked, cues := e.rank(&p, hits)
+	v2 := e.v2()
+	ranked, cues := e.rank(&p, hits, v2)
 	ambiguous := len(ranked) > 1 && ranked[0].score-ranked[1].score < ambiguityGap
 	short := 1
 	if ambiguous {
@@ -134,7 +137,7 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 	scratch := e.newScratch(cues)
 	for i := range ranked {
 		c := e.candidate(&p, &ranked[i], scratch)
-		c.Confidence = confidence(ranked, i, i < short, ambiguous)
+		c.Confidence = confidence(ranked, i, i < short, ambiguous, v2)
 		if i < short {
 			res.Candidates = append(res.Candidates, c)
 		} else {
@@ -149,9 +152,26 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 	return res, nil
 }
 
+// v2 reports whether the snapshot names the prototype-v2 rules profile.
+func (e *Engine) v2() bool { return e.meta.RulesVersion == rulesV2 }
+
+// dictionaryForms returns the forms of the term that Lookup tries in the dictionary, in order ("Matching"): under
+// prototype-v1 the whole-term lemma forms; under prototype-v2 the whole key first, then for an all-capitals term only
+// its normalised tokens joined by one space, otherwise the lemma forms, without repeating the whole key.
+func (e *Engine) dictionaryForms(p *preparedQuery) []string {
+	if !e.v2() {
+		return e.vocab.lemmatize(p.term)
+	}
+	forms := []string{strings.Join(p.termTokens, " ")}
+	if !allCapitals(p.term) {
+		forms = e.vocab.lemmatize(p.term)
+	}
+	return append([]string{p.normalized}, slices.DeleteFunc(forms, func(f string) bool { return f == p.normalized })...)
+}
+
 // rank scores the hits, keeps the best entry per concept, collapses concepts by referent and returns the
-// representatives sorted by descending rule score, then concept ID.
-func (e *Engine) rank(p *preparedQuery, hits []int) ([]sense, map[int]*deps) {
+// representatives sorted by descending rule score, then concept ID. v2 selects the prototype-v2 rules.
+func (e *Engine) rank(p *preparedQuery, hits []int, v2 bool) ([]sense, map[int]*deps) {
 	cues := e.cueSchemes(p)
 	phrase := shapePhrase(p.phraseTokens)
 	var senses []sense
@@ -159,12 +179,12 @@ func (e *Engine) rank(p *preparedQuery, hits []int) ([]sense, map[int]*deps) {
 	for _, ei := range hits {
 		en := &e.entries[ei]
 		status := en.status
-		if status == statusPreferred && p.sender >= 0 && len(en.by) > 0 && !contains(en.by, p.sender) {
+		if status == statusPreferred && (p.sender >= 0 || v2) && len(en.by) > 0 && !contains(en.by, p.sender) {
 			status = statusAdmitted // preferred only for the perspectives on the word
 		}
-		score := status.rank()
+		score := status.rank(v2)
 		reasons := []Reason{{Code: ReasonStatus, Value: status.String(), Points: score}}
-		if p.sender >= 0 && contains(en.by, p.sender) {
+		if p.sender >= 0 && (contains(en.by, p.sender) || v2 && en.status == statusPref) {
 			score += senderPoints
 			reasons = append(reasons, Reason{Code: ReasonSender, Value: e.perspectiveID(p.sender), Points: senderPoints})
 		}
@@ -293,8 +313,8 @@ func exampleCue(examples []exampleShape, termPrefixes []string, phrase *phraseSh
 	return best, at
 }
 
-// confidence gives the categorical confidence of ranked[i].
-func confidence(ranked []sense, i int, shortlisted, ambiguous bool) Confidence {
+// confidence gives the categorical confidence of ranked[i]; v2 selects the prototype-v2 rules.
+func confidence(ranked []sense, i int, shortlisted, ambiguous, v2 bool) Confidence {
 	margin, found := 0, false
 	for j := range ranked {
 		if d := ranked[i].score - ranked[j].score; j != i && (!found || d < margin) {
@@ -306,6 +326,8 @@ func confidence(ranked []sense, i int, shortlisted, ambiguous bool) Confidence {
 		return Confidence{ConfidenceLow, BasisAlternative, margin}
 	case ambiguous:
 		return Confidence{ConfidenceLow, BasisAmbiguous, margin}
+	case len(ranked) == 1 && v2 && slices.ContainsFunc(ranked[i].reasons, func(r Reason) bool { return r.Code == ReasonContextMismatch }):
+		return Confidence{ConfidenceLow, BasisSoleReferent, margin}
 	case len(ranked) == 1:
 		return Confidence{ConfidenceMedium, BasisSoleReferent, margin}
 	}

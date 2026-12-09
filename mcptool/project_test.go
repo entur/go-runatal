@@ -1,12 +1,15 @@
 package mcptool
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"math"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/entur/go-mcpkit/mcpkittest/packagetest"
 	"github.com/entur/go-mcpkit/mcpkittest/trust"
@@ -505,5 +508,59 @@ func TestProjectCounterBoundary(t *testing.T) {
 	}
 	if n, err := encodedSize(got); err != nil || n > payloadBytes {
 		t.Errorf("payload is %d bytes (%v), budget %d", n, err, payloadBytes)
+	}
+}
+
+// profileEngine loads a small synthetic internal payload under rules: «stopp» names two meanings with equal rule
+// scores, and «rute» one meaning used in rail contexts.
+func profileEngine(t *testing.T, rules string) *runatal.Engine {
+	t.Helper()
+	payload := `{"schemaMajor": 1, "schemaMinor": 0, "requiredCapabilities": [], "edition": "internal", "sequence": 1,
+  "publishedAt": "2026-12-01T00:00:00Z", "rulesVersion": "` + rules + `", "normalizationVersion": "nfc-casefold-v1",
+  "weightPolicyVersion": "tiebreak-v1", "sources": [{"id": "src-a", "title": "Source A"}],
+  "contexts": [{"id": "mode-rail"}, {"id": "mode-bus"}], "schemes": [{"id": "pt"}],
+  "concepts": [
+    {"id": "line", "scheme": "pt", "sourceIDs": ["src-a"], "renderingMode": "preferredTerm",
+     "preferredLabels": [{"id": "line-nb", "form": "linje", "language": "nb"}],
+     "labels": [{"id": "line-rute", "form": "rute", "kind": "alternative", "contexts": ["mode-rail"]}]},
+    {"id": "stop-a", "scheme": "pt", "sourceIDs": ["src-a"], "renderingMode": "preferredTerm",
+     "preferredLabels": [{"id": "stop-a-nb", "form": "stoppested", "language": "nb"}],
+     "labels": [{"id": "stop-a-stopp", "form": "stopp", "kind": "alternative"}]},
+    {"id": "stop-b", "scheme": "pt", "sourceIDs": ["src-a"], "renderingMode": "preferredTerm",
+     "preferredLabels": [{"id": "stop-b-nb", "form": "holdeplass", "language": "nb"}],
+     "labels": [{"id": "stop-b-stopp", "form": "stopp", "kind": "alternative"}]}]}`
+	sum := sha256.Sum256([]byte(payload))
+	m := runatal.Manifest{SchemaMajor: 1, RequiredCapabilities: []string{}, Edition: runatal.EditionInternal, Sequence: 1,
+		Object: "internal/v1/snapshots/1.json", Bytes: int64(len(payload)), SHA256: hex.EncodeToString(sum[:]),
+		PublishedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
+	e, err := runatal.Load(strings.NewReader(payload), m, runatal.LoadOptions{View: runatal.InternalView})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// TestShortRowProfiles: the short row carries a sole referent's confidence as the profile sets it («rute» with a bus
+// context: admitted 2 - 2 = 0, medium under prototype-v1, low under prototype-v2), and a rule tie («stopp»: 2 and 2)
+// as one candidate with one omitted rival, ambiguous and low at margin 0 under both.
+func TestShortRowProfiles(t *testing.T) {
+	for rules, level := range map[string]string{"prototype-v1": "medium", "prototype-v2": "low"} {
+		e := profileEngine(t, rules)
+		res, err := e.Lookup(runatal.Query{Term: "rute", Contexts: []string{"mode-bus"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := projectShort(res)
+		if len(row.Candidates) != 1 || row.Candidates[0].Confidence != (confidence{Level: level, Basis: "sole-referent"}) {
+			t.Errorf("%s rute: %+v", rules, row.Candidates)
+		}
+		if res, err = e.Lookup(runatal.Query{Term: "stopp"}); err != nil {
+			t.Fatal(err)
+		}
+		row = projectShort(res)
+		if !row.Ambiguous || len(row.Candidates) != 1 || row.CandidatesOmitted != 1 || row.Candidates[0].ConceptID != "stop-a" ||
+			row.Candidates[0].Confidence != (confidence{Level: "low", Basis: "ambiguous"}) {
+			t.Errorf("%s stopp: %+v", rules, row)
+		}
 	}
 }
