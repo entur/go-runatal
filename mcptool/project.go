@@ -315,8 +315,9 @@ func project1(c runatal.Candidate, candidate bool) meaning {
 	return m
 }
 
-// projectLabel projects one label row; full adds its perspectives, contexts and example. Each ID list stops at its
-// cap and leaves out every ID that cannot be shown exactly; its counter says how many of the row's IDs are not shown.
+// projectLabel projects one label row; full adds its perspectives, contexts and example. Each ID list shows the row's
+// leading IDs up to its cap, leaving out any of them that cannot be shown exactly; its counter says how many of the
+// row's IDs are not shown.
 func projectLabel(l runatal.Label, full bool) label {
 	p := label{
 		Matched:        l.Matched,
@@ -327,8 +328,8 @@ func projectLabel(l runatal.Label, full bool) label {
 		AbbreviationOf: retrieved.Inline(l.AbbreviationOf, rowTextBytes),
 	}
 	if full {
-		p.Perspectives, _ = retrieved.OpaqueSlice(l.Perspectives, queryIDBytes, maxPerspectives)
-		p.Contexts, _ = retrieved.OpaqueSlice(l.Contexts, queryIDBytes, maxContexts)
+		p.Perspectives, _ = retrieved.OpaqueSlice(l.Perspectives[:min(len(l.Perspectives), maxPerspectives)], queryIDBytes, maxPerspectives)
+		p.Contexts, _ = retrieved.OpaqueSlice(l.Contexts[:min(len(l.Contexts), maxContexts)], queryIDBytes, maxContexts)
 		p.Example = retrieved.Inline(l.Example, rowTextBytes)
 	}
 	p.PerspectivesOmitted = len(l.Perspectives) - len(p.Perspectives)

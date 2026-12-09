@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -575,7 +576,7 @@ func TestLoadAbbreviationOf(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v: %v", value, err)
 		}
-		if l := row(t, e); !labelEqual(l, want) {
+		if l := row(t, e); !reflect.DeepEqual(l, want) {
 			t.Errorf("%v: row %+v, want %+v", value, l, want)
 		}
 	}

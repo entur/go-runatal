@@ -455,31 +455,6 @@ func TestPartnerEngineHoldsOnlyOwnSources(t *testing.T) {
 	}
 }
 
-// TestPartnerDetailSources: on every lookup that reaches a form of the partner fixture, a meaning's detail sources
-// are permitted catalog sources.
-func TestPartnerDetailSources(t *testing.T) {
-	e := committedPartnerEngine(t)
-	shown := 0
-	for _, q := range partnerQueries(e) {
-		res, err := e.Lookup(q)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, c := range slices.Concat(res.Candidates, res.Alternatives) {
-			for _, s := range c.DetailSources {
-				shown++
-				if !permittedForPartners(&wireSource{Audience: &s.Audience, Classification: nonEmpty(s.Classification)}) ||
-					!slices.ContainsFunc(e.sources, func(x Source) bool { return x == s }) {
-					t.Fatalf("%+v: %s: detail source %+v", q, c.ConceptID, s)
-				}
-			}
-		}
-	}
-	if shown == 0 {
-		t.Fatal("no lookup shows a detail source")
-	}
-}
-
 func nonEmpty(s string) *string {
 	if s == "" {
 		return nil

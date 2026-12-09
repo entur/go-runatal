@@ -2,6 +2,7 @@ package mcptool
 
 import (
 	"encoding/json"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -145,6 +146,7 @@ func huge() runatal.Result {
 		ConceptID: strings.Repeat("c", 512), PreferredLabel: term, Text: term + " (" + term + ")", StandardName: term,
 		Standard: hugeStandard(), Definition: note, Scope: note,
 		Reasons: make([]runatal.Reason, 20), Sources: make([]runatal.Source, 60),
+		RuleScore: math.MinInt, Observed: math.MinInt, Editorial: math.MinInt, RankMillis: math.MinInt, Confidence: runatal.Confidence{Level: runatal.ConfidenceLevel(strings.Repeat("l", 64)), Basis: runatal.ConfidenceBasis(strings.Repeat("b", 64)), RuleMargin: math.MinInt},
 		Labels: make([]runatal.Label, 64), Related: make([]runatal.Related, 40), DetailSources: make([]runatal.Source, 60),
 	}
 	for i := range c.Labels {
@@ -277,10 +279,14 @@ func TestProjectBudget(t *testing.T) {
 		l.Example != "" || l.PerspectivesOmitted != 100 || l.ContextsOmitted != 100 {
 		t.Errorf("alternative row %+v", l)
 	}
-	// An ID that cannot be shown exactly within 64 bytes is left out and counted; the next one takes its place.
-	l := projectLabel(runatal.Label{Form: "spor", Perspectives: []string{strings.Repeat("p", 63) + "<", "passenger"},
-		Contexts: []string{strings.Repeat("c", 65)}}, true)
-	if !slices.Equal(l.Perspectives, []string{"passenger"}) || l.PerspectivesOmitted != 1 || l.Contexts != nil || l.ContextsOmitted != 1 {
+	// Only the first 8 perspective and 4 context IDs are candidates for display. One of them that cannot be shown
+	// exactly within 64 bytes is left out and counted, and a later ID does not take its place.
+	inexact := strings.Repeat("p", 63) + "<"
+	perspectives := []string{inexact, "a", "b", "c", "d", "e", "f", "g", "ninth"}
+	contexts := []string{strings.Repeat("c", 65), "w", "x", "y", "fifth"}
+	l := projectLabel(runatal.Label{Form: "spor", Perspectives: perspectives, Contexts: contexts}, true)
+	if !slices.Equal(l.Perspectives, perspectives[1:8]) || l.PerspectivesOmitted != 2 || !slices.Equal(l.Contexts, contexts[1:4]) ||
+		l.ContextsOmitted != 2 {
 		t.Errorf("label IDs %v (+%d), %v (+%d)", l.Perspectives, l.PerspectivesOmitted, l.Contexts, l.ContextsOmitted)
 	}
 	data, err := json.Marshal(out)
@@ -294,7 +300,10 @@ func TestProjectBudget(t *testing.T) {
 	if len(wire) > maxEnvelopeBytes || maxEnvelopeBytes >= 50_000 {
 		t.Errorf("envelope is %d bytes, budget %d", len(wire), maxEnvelopeBytes)
 	}
-	// One meaning at its caps fits with the payload root, its counters included, and a separating comma.
+	// The fixture's best meaning at its caps fits with the payload root, its counters included, and a separating
+	// comma, within the contract's conservative field-cap bound for one candidate (doc/contract.adoc, "Output
+	// budget"), which is itself below the payload budget.
+	const contractBound = 47_446
 	single, err := encodedSize(m)
 	if err != nil {
 		t.Fatal(err)
@@ -305,10 +314,11 @@ func TestProjectBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if root+single+1 > payloadBytes {
-		t.Errorf("payload root %d + one meaning at its caps %d bytes exceeds the payload budget %d", root, single, payloadBytes)
+	if root+single+1 > contractBound || contractBound > payloadBytes {
+		t.Errorf("fixture at its caps: payload root %d + one meaning %d bytes exceeds the contract bound %d (payload budget %d)",
+			root, single, contractBound, payloadBytes)
 	}
-	t.Logf("envelope %d bytes: %d candidates, %d alternatives; root %d, one meaning at its caps %d bytes",
+	t.Logf("envelope %d bytes: %d candidates, %d alternatives; fixture at its caps: root %d, one meaning %d bytes",
 		len(wire), len(out.Candidates), len(out.Alternatives), root, single)
 
 	p, err := Package(fake{meta: meta(runatal.EditionInternal), results: map[string]runatal.Result{"huge": r}}, runatal.InternalView, Options{})

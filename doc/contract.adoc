@@ -1071,8 +1071,9 @@ A label row (`labels[]`):
 | `form`, `abbreviation_of` | Inline; `abbreviation_of` omitted when empty | 256
 | `language` | Structural; omitted when empty | 35
 | `status`, `type` | Structural; `type` omitted when empty | 64
-| `perspectives`, `contexts` | Each ID Opaque; an ID that cannot be shown exactly is left out and counted; omitted when
-empty; candidates only | 64 per ID; 8 perspectives, 4 contexts
+| `perspectives`, `contexts` | The first 8 perspective IDs and the first 4 context IDs, each Opaque; one that cannot be
+shown exactly is left out and counted, and no later ID takes its place; omitted when empty; candidates only | 64 per
+ID; 8 perspectives, 4 contexts
 | `perspectives_omitted`, `contexts_omitted` | IDs left out; omitted when 0 |
 | `example` | Inline; omitted when empty; candidates only | 256
 |===
@@ -1103,10 +1104,15 @@ A standard pointer has `standard`, and `sources` and `sources_omitted` as a mean
   the first meaning whose encoding (plus a separating comma) would take the payload past its budget.
   `standard_pointers` then stop at 8, or at the first pointer that would; the first pointer also counts the member
   name, its brackets and its comma. The counters say how many were left out.
-* The first candidate fits at the stated caps: one meaning at every field and list cap, with the payload root and its
-  counters and a separating comma, is at most 45,541 bytes as `encoding/json` writes it, below the 48,640-byte payload
-  budget. One pointer at its caps is far below the budget. So the best candidate and the first pointer are always
-  shown; later meanings fit only within the remaining budget.
+* The first candidate fits at the stated caps. A conservative bound in compact JSON charges every field at its cap
+  with its quotes, every optional field and 20 characters for every integer, omitted counters included. The payload
+  root with its counters is at most 1,422 bytes. A meaning with its existing fields, five sources, its new counters and
+  empty new lists is at most 22,050 bytes, and its `standard` member at most 3,135 bytes. Six label rows add
+  `6 × 1,945 + 5 = 11,675` bytes (a row is at most `1,143 + 12 × 66 + 10 = 1,945`), six relations
+  `6 × 869 + 5 = 5,219` and five detail sources `5 × 788 + 4 = 3,944`. With one separating comma, one candidate and
+  the root take at most `1,422 + 22,050 + 3,135 + 11,675 + 5,219 + 3,944 + 1 = 47,446` bytes, below the 48,640-byte
+  payload budget. One pointer at its caps is far below the budget. So the best candidate and the first pointer are
+  always shown; later meanings fit only within the remaining budget.
 * In the tool, a label row or relation can therefore be shown while its source is only counted in
   `detail_sources_omitted` or `sources_omitted`; the Go result always has both lists in full.
 
@@ -1396,7 +1402,8 @@ the whole snapshot.
 ** for a same-domain cue, the phrase-lemma entries in that scheme and their concepts.
 * Go `sources` retains the existing A.4 union. `detailSources` contains the distinct additional dependencies in
   source-ID order. The union covers every displayed Go fact. MCP caps the two source lists independently and reports
-  their omissions. The additional dependencies are:
+  their omissions. A result's `sources` and `detailSources` are copied per meaning, so a lookup's memory is bounded by
+  the matched meanings times the catalog sources, as before. The additional dependencies are:
 ** each listed label row's effective set: the label's, or for a derived entry its anchor association and standard
    content;
 ** the example a row shows;

@@ -1,6 +1,7 @@
 package runatal
 
 import (
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -257,16 +258,10 @@ func TestLabelRows(t *testing.T) {
 	}
 	for _, tc := range cases {
 		c := candidateFor(t, e, tc.q, tc.concept)
-		if !slices.EqualFunc(c.Labels, tc.want, labelEqual) {
+		if !reflect.DeepEqual(c.Labels, tc.want) {
 			t.Errorf("%s: labels\n got %+v\nwant %+v", tc.q.Term, c.Labels, tc.want)
 		}
 	}
-}
-
-func labelEqual(a, b Label) bool {
-	return a.Matched == b.Matched && a.Form == b.Form && a.Language == b.Language && a.Status == b.Status &&
-		a.Type == b.Type && a.AbbreviationOf == b.AbbreviationOf && slices.Equal(a.Perspectives, b.Perspectives) &&
-		slices.Equal(a.Contexts, b.Contexts) && a.Example == b.Example
 }
 
 // TestLabelRowSelection: the selected entry is the matched row, also when another entry of the concept has the
@@ -303,7 +298,7 @@ func TestLabelRowSelection(t *testing.T) {
 	}
 	for _, tc := range cases {
 		c := candidateFor(t, e, tc.q, "quay")
-		if !slices.EqualFunc(c.Labels, tc.want, labelEqual) {
+		if !reflect.DeepEqual(c.Labels, tc.want) {
 			t.Errorf("%+v: labels\n got %+v\nwant %+v", tc.q, c.Labels, tc.want)
 		}
 	}
