@@ -1,12 +1,16 @@
 package runatal
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -72,9 +76,11 @@ type builder struct {
 }
 
 type standardRecord struct {
-	index         int    // position in standards[]
-	name, english string // "" when absent
-	sources       []int
+	index    int      // position in standards[]
+	ref      Standard // Name and Documentation are "" when absent
+	english  string   // "" when absent
+	sources  []int
+	anchored bool // some concept anchors it with exact or close
 }
 
 func newBuilder(v View) *builder {
@@ -84,6 +90,7 @@ func newBuilder(v View) *builder {
 			perspectives: map[string]int{},
 			contexts:     map[string]int{},
 			words:        map[string][]int{},
+			pointers:     map[string][]pointer{},
 			vocab:        vocabulary{},
 		},
 		sourceIdx:  map[string]int{},
@@ -158,7 +165,7 @@ func (b *builder) build(w *wirePayload, m *Manifest) error {
 // violation discards everything built so far.
 func (b *builder) index(w *wirePayload) error {
 	steps := []func(*wirePayload) error{
-		b.sources, b.perspectives, b.contexts, b.schemes, b.standardBundles, b.concepts, b.weights,
+		b.sources, b.perspectives, b.contexts, b.schemes, b.standardBundles, b.concepts, b.weights, b.standardPointers,
 	}
 	for _, step := range steps {
 		if err := step(w); err != nil {
@@ -361,12 +368,12 @@ func (b *builder) standardBundles(w *wirePayload) error {
 		if err := checkDisplay(s.Standard); err != nil {
 			return at(err, "standards[%d].standard", i)
 		}
-		rec := &standardRecord{index: i}
+		rec := &standardRecord{index: i, ref: Standard{Scheme: s.Standard, IRI: s.IRI}}
 		for _, f := range []struct {
 			name string
 			in   *string
 			out  *string
-		}{{"name", s.Name, &rec.name}, {"english", s.English, &rec.english}} {
+		}{{"name", s.Name, &rec.ref.Name}, {"english", s.English, &rec.english}} {
 			if f.in == nil {
 				continue
 			}
@@ -379,6 +386,13 @@ func (b *builder) standardBundles(w *wirePayload) error {
 			if err := checkNote(*s.Definition); err != nil {
 				return at(err, "standards[%d].definition", i)
 			}
+		}
+		if b.e.meta.SchemaMinor >= 1 && len(s.Documentation) > 0 && s.Documentation.Kind() != 'n' {
+			doc, err := documentation(s.Documentation)
+			if err != nil {
+				return at(err, "standards[%d].documentation", i)
+			}
+			rec.ref.Documentation = doc
 		}
 		src, err := b.resolve(s.SourceIDs, nil, true)
 		if err != nil {
@@ -668,11 +682,12 @@ func (b *builder) anchors(wc *wireConcept, ci int, c *concept, keys map[string]s
 		c.referent = "anchor " + exact[0].id
 	}
 	all := slices.Concat(exact, closeMatches)
-	if len(all) > 0 && all[0].rec.name != "" {
-		c.standard = &standardName{name: all[0].rec.name, association: all[0].sources, content: all[0].rec.sources}
+	if len(all) > 0 && all[0].rec.ref.Name != "" {
+		c.standard = &standardName{ref: all[0].rec.ref, association: all[0].sources, content: all[0].rec.sources}
 	}
 	for _, s := range all {
-		for _, f := range []struct{ field, form string }{{"name", s.rec.name}, {"english", s.rec.english}} {
+		s.rec.anchored = true
+		for _, f := range []struct{ field, form string }{{"name", s.rec.ref.Name}, {"english", s.rec.english}} {
 			if f.form == "" {
 				continue
 			}
@@ -755,6 +770,76 @@ func (b *builder) weights(w *wirePayload) error {
 	}
 	return nil
 }
+
+// standardPointers indexes the eligible standard bundles by their normalised name: those with a name and a
+// documentation link that no concept anchors with exact or close. Each list is ordered by scheme, then IRI.
+func (b *builder) standardPointers(w *wirePayload) error {
+	for i := range w.Standards {
+		rec := b.standards[w.Standards[i].ID]
+		if rec.ref.Name == "" || rec.ref.Documentation == "" || rec.anchored {
+			continue
+		}
+		key := normalize(rec.ref.Name)
+		if len(b.e.pointers[key]) == maxPointersPerName {
+			return at(fmt.Errorf("more than %d documented standards share this name", maxPointersPerName), "standards[%d].name", i)
+		}
+		b.e.pointers[key] = append(b.e.pointers[key], pointer{rec.ref, rec.sources})
+	}
+	for _, ps := range b.e.pointers {
+		slices.SortFunc(ps, func(x, y pointer) int {
+			return cmp.Or(cmp.Compare(x.ref.Scheme, y.ref.Scheme), cmp.Compare(x.ref.IRI, y.ref.IRI))
+		})
+	}
+	return nil
+}
+
+// Documentation link errors. Like every payload error, they name no value.
+var (
+	errNotString    = errors.New("must be a string")
+	errNotLinkText  = errors.New("must hold only characters a URI allows unescaped, and at most one #")
+	errBadEscape    = errors.New("has an invalid percent escape")
+	errNotHTTPSLink = errors.New("must be an absolute https URL with a host and no userinfo")
+)
+
+// uriPunctuation is the punctuation RFC 3986 allows unescaped in a URI (unreserved, sub-delims and gen-delims)
+// without the square brackets, which only enclose an IP literal host: a documentation link escapes them.
+const uriPunctuation = "-._~!$&'()*+,;=:/?#@"
+
+// documentation validates a standard's documentation link (schema 1.1) and returns it exactly as written: an
+// absolute https URL with a nonempty host and no userinfo, of ASCII letters, digits, uriPunctuation and valid
+// percent escapes, with at most one #, and at most maxDocumentationBytes as encoding/json writes it without the
+// quotes (& is 6 bytes there), the measure of the MCP projection.
+func documentation(raw jsontext.Value) (string, error) {
+	var s string
+	if raw.Kind() != '"' || json.Unmarshal(raw, &s) != nil {
+		return "", errNotString
+	}
+	n := len(s) + strings.Count(s, "&")*(len(`\u0026`)-1) // encoding/json writes & as \u0026
+	if strings.Count(s, "#") > 1 {
+		return "", errNotLinkText
+	}
+	for i := range len(s) {
+		switch c := s[i]; {
+		case c == '%':
+			if i+2 >= len(s) || !isHex(s[i+1]) || !isHex(s[i+2]) {
+				return "", errBadEscape
+			}
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', strings.IndexByte(uriPunctuation, c) >= 0:
+		default:
+			return "", errNotLinkText
+		}
+	}
+	if n > maxDocumentationBytes {
+		return "", fmt.Errorf("longer than %d bytes JSON-encoded", maxDocumentationBytes)
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.Opaque != "" || u.User != nil || u.Hostname() == "" {
+		return "", errNotHTTPSLink
+	}
+	return s, nil
+}
+
+func isHex(c byte) bool { return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F' }
 
 // addEntry indexes one lookup entry under its normalised form.
 func (b *builder) addEntry(key string, en entry) error {

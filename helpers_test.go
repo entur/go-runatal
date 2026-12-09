@@ -129,3 +129,30 @@ func ids(cs []Candidate) []string {
 	}
 	return out
 }
+
+// loadMinor1 loads p as a schema 1.1 internal payload.
+func loadMinor1(t testing.TB, p obj) (*Engine, error) {
+	t.Helper()
+	p["schemaMinor"] = 1
+	body := marshal(t, p)
+	m := manifestFor(body)
+	m.SchemaMinor = 1
+	return Load(bytes.NewReader(body), m, LoadOptions{View: InternalView})
+}
+
+func mustLoadMinor1(t testing.TB, p obj) *Engine {
+	t.Helper()
+	e, err := loadMinor1(t, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// documented returns a standard bundle with a name and a documentation link, sourced by src-b.
+func documented(id, scheme, name string) obj {
+	return obj{"id": id, "iri": "https://example.org/" + scheme + "#" + id, "standard": scheme, "name": name,
+		"documentation": "https://example.org/doc/" + id, "sourceIDs": arr{"src-b"}}
+}
+
+func addStandards(p obj, s ...any) { p["standards"] = append(p["standards"].(arr), s...) }

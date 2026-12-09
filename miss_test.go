@@ -2,6 +2,7 @@ package runatal
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -118,5 +119,92 @@ func TestNewMissRecipient(t *testing.T) {
 	m, ok := NewMiss(q, r, time.Now())
 	if !ok || m.Sender != "passenger" || m.Recipient != "developer" {
 		t.Fatalf("unexpected miss: %+v, %v", m, ok)
+	}
+}
+
+// TestStandardPointers covers the pointer lookup ("Engine and scoring", "Matching"): only when no whole-term lemma
+// form has entries, the normalised whole term is compared with the names of documented bundles that no concept
+// anchors with exact or close. A hit is no miss and lists every such bundle by scheme, then IRI, with its own
+// sources ordered by ID.
+func TestStandardPointers(t *testing.T) {
+	p := testPayload()
+	jpA := documented("jp-a", "NeTEx", "JOURNEYPATTERN")
+	jpA["english"] = "journey pattern"
+	jpA["sourceIDs"] = arr{"src-b", "src-a"}
+	noLink := documented("sl", "NeTEx", "ServiceLink")
+	delete(noLink, "documentation")
+	addStandards(p, documented("jp-siri", "SIRI", "journeypattern"), documented("jp-b", "NeTEx", "JourneyPattern"), jpA,
+		documented("stopp", "NeTEx", "Stopp"), documented("stoppen", "NeTEx", "Stoppen"), noLink)
+	e := mustLoadMinor1(t, p)
+
+	res, err := e.Lookup(Query{Term: " Journeypattern ", Sender: "passenger"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Missing || res.Ambiguous || res.NormalizedTerm != "journeypattern" || res.MatchedForm != res.NormalizedTerm ||
+		res.Candidates == nil || len(res.Candidates) != 0 || res.Alternatives == nil || len(res.Alternatives) != 0 {
+		t.Fatalf("result = %+v", res)
+	}
+	var iris []string
+	for _, sp := range res.StandardPointers {
+		iris = append(iris, sp.Standard.IRI)
+	}
+	if want := []string{"https://example.org/NeTEx#jp-a", "https://example.org/NeTEx#jp-b", "https://example.org/SIRI#jp-siri"}; !slices.Equal(iris, want) {
+		t.Fatalf("pointers %v, want %v", iris, want)
+	}
+	first := res.StandardPointers[0]
+	if want := (Standard{Scheme: "NeTEx", Name: "JOURNEYPATTERN", IRI: "https://example.org/NeTEx#jp-a",
+		Documentation: "https://example.org/doc/jp-a"}); first.Standard != want {
+		t.Errorf("standard = %+v, want %+v", first.Standard, want)
+	}
+	for i, want := range [][]string{{"src-a", "src-b"}, {"src-b"}, {"src-b"}} {
+		var got []string
+		for _, s := range res.StandardPointers[i].Sources {
+			got = append(got, s.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("pointer %d sources %v, want %v", i, got, want)
+		}
+	}
+
+	for _, term := range []string{"journey pattern", "JourneyPatterns", "journeypatternen", "ServiceLink"} {
+		res, err := e.Lookup(Query{Term: term})
+		if err != nil || !res.Missing || res.StandardPointers != nil {
+			t.Errorf("%q: %v, %+v; want a miss", term, err, res)
+		}
+	}
+	// The dictionary wins, also through a lemma form (stoppen -> stopp).
+	for _, term := range []string{"stopp", "Stoppen"} {
+		res, err := e.Lookup(Query{Term: term})
+		if err != nil || res.Missing || len(res.Candidates) == 0 || res.StandardPointers != nil {
+			t.Errorf("%q: %v, %+v; want dictionary candidates", term, err, res)
+		}
+	}
+	// Bundles that give no entries change no ordinary lookup.
+	plain := mustLoadMinor1(t, testPayload())
+	for _, q := range []Query{{Term: "stopp", Sender: "passenger"}, {Term: "Quay", Sender: "developer"}, {Term: "spor", Phrase: "spor 3"}} {
+		a, errA := plain.Lookup(q)
+		b, errB := e.Lookup(q)
+		a.Snapshot, b.Snapshot = Metadata{}, Metadata{}
+		if errA != nil || errB != nil || string(marshal(t, a)) != string(marshal(t, b)) {
+			t.Errorf("%+v differs with pointer bundles:\n%s\n%s", q, marshal(t, a), marshal(t, b))
+		}
+	}
+}
+
+// TestStandardPointerNeedsWeakAnchor: a documented bundle that a concept anchors with exact or close is not a
+// pointer, even when its punctuated name ("Frame-Link") is tokenised by the dictionary lookup and so misses there; a
+// broad, narrow or related anchor leaves it a pointer.
+func TestStandardPointerNeedsWeakAnchor(t *testing.T) {
+	for kind, pointer := range map[string]bool{"exact": false, "close": false, "broad": true, "narrow": true, "related": true} {
+		p := testPayload()
+		addStandards(p, documented("frame", "NeTEx", "Frame-Link"))
+		p["concepts"] = append(concepts(p), obj{"id": "frame-link", "scheme": "pt", "sourceIDs": arr{"src-a"},
+			"renderingMode": "preferredTerm", "preferredLabels": arr{obj{"id": "fl-nb", "form": "rammelenke", "language": "nb"}},
+			"anchors": arr{obj{"standardID": "frame", "kind": kind}}})
+		res, err := mustLoadMinor1(t, p).Lookup(Query{Term: "Frame-Link"})
+		if err != nil || res.Missing == pointer || (len(res.StandardPointers) == 1) != pointer || len(res.Candidates) != 0 {
+			t.Errorf("%s anchor: %v, %+v; want pointer %v", kind, err, res, pointer)
+		}
 	}
 }

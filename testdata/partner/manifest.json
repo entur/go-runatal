@@ -1,11 +1,11 @@
 {
-  "bytes": 10442,
+  "bytes": 10808,
   "edition": "partner",
   "object": "partner/v1/snapshots/3.json",
   "publishedAt": "2026-11-30T12:00:00Z",
   "requiredCapabilities": [],
   "schemaMajor": 1,
-  "schemaMinor": 0,
+  "schemaMinor": 1,
   "sequence": 3,
-  "sha256": "2dfacb8065d63cc57e1a3bc1e0a35eafa59c687dab901cd40c9c410c118e1fa1"
+  "sha256": "fbf7286d653700b93a43923d734e505805ed977ce6f6ba544e9ea8c10cb72b67"
 }

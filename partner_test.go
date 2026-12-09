@@ -96,6 +96,11 @@ func partnerFacts() []partnerFact {
 			push(c(p, 1), "anchors", obj{"standardID": "std-" + canary, "kind": "close", "sourceIDs": arr{"netex"}})
 			return f, fmt.Sprintf("standards[%d].sourceIDs", i)
 		}},
+		{"documentation pointer", func(p obj) (obj, string) {
+			f := obj{"id": "std-doc-" + canary, "iri": "https://" + canary + ".example/#D", "standard": "NeTEx", "name": canary,
+				"documentation": "https://" + canary + ".example/doc", "sourceIDs": permitted()}
+			return f, fmt.Sprintf("standards[%d].sourceIDs", push(p, "standards", f))
+		}},
 		{"relation", func(p obj) (obj, string) {
 			f := obj{"kind": "related", "targetID": "line", "sourceIDs": permitted()}
 			return f, fmt.Sprintf("concepts[1].relations[%d].sourceIDs", push(c(p, 1), "relations", f))
@@ -329,6 +334,26 @@ func TestPartnerDerivedNames(t *testing.T) {
 			e, err := loadPartnerBytes(marshal(t, p))
 			wantPartnerReject(t, e, err, tc.path)
 		})
+	}
+}
+
+// TestPartnerStandardPointer: a partner pointer shows its bundle and exactly the bundle's own sources.
+func TestPartnerStandardPointer(t *testing.T) {
+	res, err := committedPartnerEngine(t).Lookup(Query{Term: "journeypattern", Sender: "passenger"})
+	if err != nil || res.Missing || len(res.StandardPointers) != 1 {
+		t.Fatalf("lookup: %v, %+v", err, res)
+	}
+	sp := res.StandardPointers[0]
+	if want := (Standard{Scheme: "NeTEx", Name: "JourneyPattern", IRI: "https://netex-cen.eu/ontology#JourneyPattern",
+		Documentation: "https://example.org/netex/JourneyPattern"}); sp.Standard != want {
+		t.Errorf("standard = %+v, want %+v", sp.Standard, want)
+	}
+	var ids []string
+	for _, s := range sp.Sources {
+		ids = append(ids, s.ID)
+	}
+	if want := []string{"entur-partner-docs", "netex"}; !slices.Equal(ids, want) {
+		t.Errorf("sources %v, want %v", ids, want)
 	}
 }
 

@@ -364,7 +364,7 @@
   "requiredCapabilities": [],
   "rulesVersion": "prototype-v1",
   "schemaMajor": 1,
-  "schemaMinor": 0,
+  "schemaMinor": 1,
   "schemes": [
     {
       "description": "Kollektivtransport.",
@@ -418,6 +418,7 @@
   "standards": [
     {
       "definition": "A place where passengers board or alight.",
+      "documentation": "https://example.org/netex/Quay",
       "english": "quay",
       "id": "std-quay",
       "iri": "https://netex-cen.eu/ontology#Quay",
@@ -465,6 +466,17 @@
       "sourceIDs": [
         "netex",
         "transmodel"
+      ],
+      "standard": "NeTEx"
+    },
+    {
+      "documentation": "https://example.org/netex/JourneyPattern",
+      "id": "std-journeypattern",
+      "iri": "https://netex-cen.eu/ontology#JourneyPattern",
+      "name": "JourneyPattern",
+      "sourceIDs": [
+        "entur-partner-docs",
+        "netex"
       ],
       "standard": "NeTEx"
     }

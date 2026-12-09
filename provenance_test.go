@@ -2,6 +2,7 @@ package runatal
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -142,4 +143,64 @@ func TestDomainCueSources(t *testing.T) {
 	requireSources(t, c, []string{"src-a", "domain-origin", "domain-label-origin"}, []string{"other-origin"})
 	c = candidateFor(t, e, Query{Term: "stopp", Phrase: "gamma"}, "quay")
 	requireSources(t, c, []string{"src-a"}, []string{"domain-origin", "domain-label-origin", "other-origin"})
+}
+
+// TestStandardReference: a meaning's standard and standardName come from one bundle, the first exact anchor's or
+// else the first close anchor's, also when the term matched through another anchor, and only when that bundle has
+// a name. Its sources include the anchor association and the standard content.
+func TestStandardReference(t *testing.T) {
+	p := testPayload()
+	for _, id := range []string{"assoc-origin", "x-origin", "y-origin", "z-origin", "n-origin"} {
+		addSource(p, id)
+	}
+	addStandards(p,
+		obj{"id": "std-x", "iri": "https://example.org/netex#X", "standard": "NeTEx", "name": "Xklasse",
+			"documentation": "https://example.org/doc/X", "sourceIDs": arr{"x-origin"}},
+		obj{"id": "std-y", "iri": "https://example.org/netex#Y", "standard": "NeTEx", "name": "Yklasse", "sourceIDs": arr{"y-origin"}},
+		obj{"id": "std-z", "iri": "https://example.org/siri#Z", "standard": "SIRI", "name": "Zklasse", "sourceIDs": arr{"z-origin"}},
+		obj{"id": "std-n", "iri": "https://example.org/netex#N", "standard": "NeTEx", "english": "nameless class",
+			"sourceIDs": arr{"n-origin"}},
+	)
+	concept := func(id, form string, anchors ...any) obj {
+		return obj{"id": id, "scheme": "pt", "sourceIDs": arr{"src-a"}, "renderingMode": "preferredTerm",
+			"preferredLabels": arr{obj{"id": id + "-nb", "form": form, "language": "nb"}}, "anchors": anchors}
+	}
+	p["concepts"] = append(concepts(p),
+		concept("c-exact", "eksaktord", obj{"standardID": "std-y", "kind": "close"},
+			obj{"standardID": "std-x", "kind": "exact", "sourceIDs": arr{"assoc-origin"}}),
+		concept("c-close", "naerord", obj{"standardID": "std-x", "kind": "related"},
+			obj{"standardID": "std-z", "kind": "close", "sourceIDs": arr{"assoc-origin"}}),
+		concept("c-nameless", "navnlosord", obj{"standardID": "std-n", "kind": "exact"}, obj{"standardID": "std-z", "kind": "close"}),
+	)
+	e := mustLoadMinor1(t, p)
+	x := &Standard{Scheme: "NeTEx", Name: "Xklasse", IRI: "https://example.org/netex#X", Documentation: "https://example.org/doc/X"}
+	z := &Standard{Scheme: "SIRI", Name: "Zklasse", IRI: "https://example.org/siri#Z"}
+	cases := []struct {
+		q            Query
+		concept      string
+		standard     *Standard
+		want, absent []string
+	}{
+		// The first exact anchor wins over an earlier close one, also when the term is the close anchor's name.
+		{Query{Term: "eksaktord"}, "c-exact", x, []string{"assoc-origin", "x-origin"}, []string{"y-origin"}},
+		{Query{Term: "Yklasse"}, "c-exact", x, []string{"assoc-origin", "x-origin", "y-origin"}, nil},
+		// Without an exact anchor, the first close one; a related anchor gives neither display nor sources.
+		{Query{Term: "naerord"}, "c-close", z, []string{"assoc-origin", "z-origin"}, []string{"x-origin"}},
+		// A nameless first anchor gives no display, even with a named close anchor after it.
+		{Query{Term: "navnlosord"}, "c-nameless", nil, nil, []string{"n-origin", "z-origin"}},
+	}
+	for _, tc := range cases {
+		c := candidateFor(t, e, tc.q, tc.concept)
+		wantName := ""
+		if tc.standard != nil {
+			wantName = tc.standard.Name
+		}
+		if c.StandardName != wantName || (c.Standard == nil) != (tc.standard == nil) || c.Standard != nil && *c.Standard != *tc.standard {
+			t.Errorf("%s: standardName %q, standard %+v; want %+v", tc.q.Term, c.StandardName, c.Standard, tc.standard)
+		}
+		requireSources(t, c, tc.want, tc.absent)
+	}
+	if raw := string(marshal(t, candidateFor(t, e, Query{Term: "naerord"}, "c-close"))); strings.Contains(raw, "documentation") {
+		t.Errorf("an empty documentation link is encoded: %s", raw)
+	}
 }

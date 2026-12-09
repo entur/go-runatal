@@ -32,7 +32,7 @@ func (e *Engine) official(c *concept, recipient int, contexts []int) (string, []
 		return bestForm, bestSources
 	}
 	if c.standardMode && c.standard != nil {
-		return c.standard.name, [][]int{c.standard.association, c.standard.content}
+		return c.standard.ref.Name, [][]int{c.standard.association, c.standard.content}
 	}
 	return c.prefFallback, [][]int{c.prefFallbackSources}
 }
@@ -40,7 +40,7 @@ func (e *Engine) official(c *concept, recipient int, contexts []int) (string, []
 // translation returns the Bokmål preferred label when head is the standard name and differs from it
 // (DatedServiceJourney -> datert avgang) with its sources, else "".
 func (e *Engine) translation(c *concept, head string) (string, []int) {
-	if c.prefNb != "" && c.standard != nil && head == c.standard.name && normalize(c.prefNb) != normalize(head) {
+	if c.prefNb != "" && c.standard != nil && head == c.standard.ref.Name && normalize(c.prefNb) != normalize(head) {
 		return c.prefNb, c.prefNbSources
 	}
 	return "", nil
@@ -59,7 +59,7 @@ func (e *Engine) render(p *preparedQuery, c *concept, en *entry, d *deps) (prefe
 	given := en.form       // the base form of what the sender wrote: "avgangen" -> "avgang"
 	var head, gloss string // gloss "" means none
 	if standardTerm && c.standard != nil {
-		head = c.standard.name
+		head = c.standard.ref.Name
 		switch {
 		case !same(given, head) && !same(given, official):
 			gloss = given

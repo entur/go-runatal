@@ -1,6 +1,6 @@
 package runatal
 
-// Contract limits (schema 1.0). See doc/contract.adoc, "Snapshot contract", "Text handling" and Appendix A.6.
+// Contract limits (schema 1.1). See doc/contract.adoc, "Snapshot contract", "Text handling" and Appendix A.6.
 const (
 	maxManifestBytes = 16 << 10 // 16 KiB
 	maxPayloadBytes  = 16 << 20 // 16 MiB
@@ -16,6 +16,8 @@ const (
 	maxEntriesPerForm       = 256   // lookup entries per normalised form
 	maxWeight               = 1_000 // observed and editorial weights are 0..maxWeight
 	maxDisplayBytes         = 1_024 // source titles, URIs, standard names
+	maxDocumentationBytes   = 1_024 // a standard's documentation link, JSON-encoded without the quotes
+	maxPointersPerName      = 8     // eligible standard bundles per normalised name
 	maxFactIDBytes          = 512   // concept, label, example, source, standard and entry IDs
 	maxQueryIDBytes         = 64    // perspective and context IDs
 	maxLanguageTagBytes     = 35

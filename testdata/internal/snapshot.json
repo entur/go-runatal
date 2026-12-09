@@ -597,7 +597,7 @@
   "requiredCapabilities": [],
   "rulesVersion": "prototype-v1",
   "schemaMajor": 1,
-  "schemaMinor": 0,
+  "schemaMinor": 1,
   "schemes": [
     {
       "description": "Kollektivtransport: steder, linjer og avganger.",
@@ -665,6 +665,7 @@
   "standards": [
     {
       "definition": "A place where passengers board or alight from vehicles.",
+      "documentation": "https://example.org/netex/Quay",
       "english": "quay",
       "id": "std-quay",
       "iri": "https://netex-cen.eu/ontology#Quay",
@@ -723,6 +724,17 @@
       "name": "TariffZone",
       "sourceIDs": [
         "netex"
+      ],
+      "standard": "NeTEx"
+    },
+    {
+      "documentation": "https://example.org/netex/JourneyPattern?view=class&lang=en",
+      "id": "std-journeypattern",
+      "iri": "https://netex-cen.eu/ontology#JourneyPattern",
+      "name": "JourneyPattern",
+      "sourceIDs": [
+        "netex",
+        "transmodel"
       ],
       "standard": "NeTEx"
     }

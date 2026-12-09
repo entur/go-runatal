@@ -18,7 +18,7 @@ go get github.com/entur/go-runatal # Go 1.27.4 or later
 
 The root and `refresh` packages depend only on `golang.org/x/text`; no cloud, database, MCP or logging SDK. They start no goroutines, read no environment and do no logging. The data is not in this repository: snapshots are published separately, and a host reads them through its own authenticated client.
 
-The normative description is [doc/contract.adoc](doc/contract.adoc): the snapshot schema 1.0, the engine and text rules, views and the partner edition, refresh, missing words, word suggestions and the MCP tools.
+The normative description is [doc/contract.adoc](doc/contract.adoc): the snapshot schema 1.1, the engine and text rules, views and the partner edition, refresh, missing words, word suggestions and the MCP tools.
 
 ## Editions and views
 

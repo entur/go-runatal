@@ -460,3 +460,87 @@ func TestLoadDescriptions(t *testing.T) {
 		t.Fatalf("descriptions changed the result:\n got %s\nwant %s", marshal(t, got), marshal(t, want))
 	}
 }
+
+// TestLoadDocumentation covers standards[].documentation (Appendix A.3): at schema 1.1 a valid link is accepted and
+// kept exactly as written, an invalid one rejects the snapshot at its field path without quoting it, and more than
+// 8 documented bundles that no concept anchors strongly may not share a normalised name. A 1.0 payload treats the
+// member as unknown.
+func TestLoadDocumentation(t *testing.T) {
+	host := "https://" + canary + ".example/"
+	for _, link := range []string{
+		host + "netex/JourneyPattern?a=1&b=%2F#Frame",
+		host + "netex/Quay?index=%5B0%5D",
+		"HTTPS://" + canary + ".example:8443/",
+		host + strings.Repeat("a", 1_024-len(host)),            // 1,024 bytes
+		host + strings.Repeat("&", (1_024-len(host))/6) + "aa", // 1,024 bytes JSON-encoded, as & is &
+	} {
+		p := testPayload()
+		std := documented("jp", "NeTEx", "JourneyPattern")
+		std["documentation"] = link
+		addStandards(p, std)
+		res, err := mustLoadMinor1(t, p).Lookup(Query{Term: "JourneyPattern"})
+		if err != nil || len(res.StandardPointers) != 1 || res.StandardPointers[0].Standard.Documentation != link {
+			t.Errorf("%q: %v, %+v", link, err, res.StandardPointers)
+		}
+	}
+	for name, link := range map[string]any{
+		"not a string":            7,
+		"empty":                   "",
+		"http":                    "http://" + canary + ".example/",
+		"no scheme":               "//" + canary + ".example/",
+		"relative":                canary + "/x",
+		"opaque":                  "https:" + canary,
+		"no host":                 "https:///" + canary,
+		"port without host":       "https://:443/" + canary,
+		"userinfo":                "https://" + canary + "@example.org/",
+		"non-ASCII":               host + "ø",
+		"space":                   host + "a b",
+		"tab":                     host + "a\tb",
+		"control":                 host + "\x7f",
+		"backslash":               host + `a\b`,
+		"bad percent escape":      host + "%zz",
+		"angle brackets":          host + "netex/<Quay>",
+		"quotes":                  host + `netex/Quay?profile="rail"`,
+		"second fragment":         host + "netex/Quay#frame#duplicate",
+		"stray bracket":           "https://example.org]/netex/Quay",
+		"IPv6 literal":            "https://[2001:db8::1]/x",
+		"short percent escape":    host + "%4",
+		"over 1,024 bytes":        host + strings.Repeat("a", 1_025-len(host)),
+		"over 1,024 JSON-encoded": host + strings.Repeat("&", (1_024-len(host))/6+1),
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := testPayload()
+			std := documented("jp", "NeTEx", "JourneyPattern")
+			std["documentation"] = link
+			addStandards(p, std)
+			_, err := loadMinor1(t, p)
+			wantErr(t, err, ErrInvalidSnapshot)
+			if msg := err.Error(); !strings.Contains(msg, "standards[1].documentation: ") || strings.Contains(msg, canary) {
+				t.Fatalf("error %q: want the field path and no payload value", msg)
+			}
+		})
+	}
+	p := testPayload()
+	for i := range 9 {
+		addStandards(p, documented(fmt.Sprint("jp", i), "NeTEx", "JourneyPattern"))
+	}
+	_, err := loadMinor1(t, p)
+	wantErr(t, err, ErrInvalidSnapshot)
+	if !strings.Contains(err.Error(), "standards[9].name: ") {
+		t.Fatalf("error %q: want the ninth bundle's name", err)
+	}
+	p["standards"] = p["standards"].(arr)[:9]
+	mustLoadMinor1(t, p)
+
+	// Schema 1.0: the member is unknown, so a number loads and a link gives no pointer.
+	for _, link := range []any{7, "https://example.org/doc/jp"} {
+		p := testPayload()
+		std := documented("jp", "NeTEx", "JourneyPattern")
+		std["documentation"] = link
+		addStandards(p, std)
+		res, err := mustLoad(t, p).Lookup(Query{Term: "JourneyPattern"})
+		if err != nil || !res.Missing || res.StandardPointers != nil {
+			t.Errorf("1.0 with %v: %v, %+v", link, err, res)
+		}
+	}
+}

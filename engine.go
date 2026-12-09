@@ -17,7 +17,8 @@ type Engine struct {
 	concepts       []concept
 	conceptIdx     map[string]int // concept ID -> concepts index, the complete set
 	entries        []entry
-	words          map[string][]int // normalised lookup form -> entry indexes in insertion order
+	words          map[string][]int     // normalised lookup form -> entry indexes in insertion order
+	pointers       map[string][]pointer // normalised standard name -> eligible bundles, by scheme then IRI
 	vocab          vocabulary
 }
 
@@ -49,12 +50,18 @@ type renderLabel struct {
 	sources   []int
 }
 
-// standardName is the standard display of a concept: its first strong anchor's standard name. Its dependencies
-// are the anchor association and the standard content, kept as two shared sets.
+// standardName is the standard display of a concept: its first strong anchor's standard, which has a name. Its
+// dependencies are the anchor association and the standard content, kept as two shared sets.
 type standardName struct {
-	name        string
+	ref         Standard
 	association []int
 	content     []int
+}
+
+// pointer is a standard bundle that a lookup can return as a documentation pointer, with its own sources.
+type pointer struct {
+	ref     Standard
+	sources []int
 }
 
 type note struct {
@@ -133,20 +140,39 @@ type Query struct {
 }
 
 // Result is the outcome of a lookup. It never states a definitive meaning: Candidates is the plausible shortlist,
-// best first, and Alternatives holds every other matched referent. A valid term with no match gives empty lists
-// and Ambiguous false, with Missing true.
+// best first, and Alternatives holds every other matched referent. A term that only names a documented standard
+// class the dictionary leaves out gives StandardPointers instead, with empty lists. A valid term with neither gives
+// empty lists and Ambiguous false, with Missing true.
 type Result struct {
 	// NormalizedTerm is the term in lookup key form (NFC, case-folded, whitespace collapsed). Hosts use it to
 	// group misses: «Ruta» and « ruta » give the same key.
 	NormalizedTerm string `json:"normalizedTerm"`
-	// Missing is true when no form of the term is in the loaded vocabulary: the term is a candidate for the
-	// dictionary. Hosts record it with NewMiss.
+	// Missing is true when neither the dictionary lookup nor the standard pointer lookup found a match: the term is
+	// a candidate for the dictionary. Hosts record it with NewMiss.
 	Missing      bool        `json:"missing"`
 	MatchedForm  string      `json:"matchedForm"`
 	Ambiguous    bool        `json:"ambiguous"`
 	Candidates   []Candidate `json:"candidates"`
 	Alternatives []Candidate `json:"alternatives"`
-	Snapshot     Metadata    `json:"snapshot"`
+	// StandardPointers are the documented standard classes the term names when the dictionary has no form of it,
+	// ordered by scheme, then IRI.
+	StandardPointers []StandardPointer `json:"standardPointers,omitempty"`
+	Snapshot         Metadata          `json:"snapshot"`
+}
+
+// Standard is a class in a public transport data standard. IRI identifies the class; Documentation is a link to
+// its documentation, which the library never fetches.
+type Standard struct {
+	Scheme        string `json:"scheme"` // the standard, for example NeTEx
+	Name          string `json:"name"`
+	IRI           string `json:"iri"`
+	Documentation string `json:"documentation,omitempty"`
+}
+
+// StandardPointer is a standard class the dictionary does not explain, with the sources of its standard content.
+type StandardPointer struct {
+	Standard Standard `json:"standard"`
+	Sources  []Source `json:"sources"`
 }
 
 // Candidate is one suggested meaning.
@@ -155,6 +181,7 @@ type Candidate struct {
 	PreferredLabel string     `json:"preferredLabel"` // the recipient- and context-specific preferred form
 	Text           string     `json:"text"`           // the rendered answer, e.g. "Linje (rute)"
 	StandardName   string     `json:"standardName,omitempty"`
+	Standard       *Standard  `json:"standard,omitempty"` // the class StandardName names
 	Definition     string     `json:"definition,omitempty"`
 	Scope          string     `json:"scope,omitempty"`
 	RuleScore      int        `json:"ruleScore"`
