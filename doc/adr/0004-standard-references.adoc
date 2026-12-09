@@ -1,0 +1,77 @@
+= 4. Structured standard references and documentation pointers
+
+== Status
+
+Accepted, 2026-12-09.
+
+== Context
+
+A meaning's `standardName` is a bare name. It does not say which standard the name belongs to, and it carries no
+link. Names from different standards look alike in an answer.
+
+A dictionary also leaves some standard classes out on purpose: structural classes that have no word of their own in
+everyday language. A lookup of such a class name was a miss. The answer could not tell "not in the dictionary, see
+the standard's documentation" from "unknown word", and the host recorded the class name as a wanted word.
+
+The snapshot already has what is needed: `standards[]` holds one content bundle per standard IRI, with the
+standard's display name, the class name and the bundle's own `sourceIDs`, and a bundle may exist without any concept
+anchoring it.
+
+== Decision
+
+* *Schema 1.1* adds one optional member, `standards[].documentation`: an absolute URL with scheme `https`, a nonempty
+  host and no userinfo; ASCII only, without whitespace, control characters or backslashes; with valid percent escapes;
+  at most 1,024 bytes JSON-encoded without the quotes, the measure of the MCP projection, so a valid link is always
+  shown unchanged. It is served exactly as written, never re-serialised. It is standard content, covered by the
+  bundle's own `sourceIDs`. A violation rejects the snapshot with a field path and a fixed reason, never the link. A
+  reader applies these field rules only when the payload's `schemaMinor` is 1 or higher, where absent or `null` means
+  unset; in a 1.0 payload the member is an unknown member (A.1). The major stays 1 and no capability is required.
+* *Structured reference.* A meaning with a standard display also carries `standard`: `{scheme, name, iri,
+  documentation}`, from the same bundle as `standardName` (the first `exact`, else the first `close` anchor, when it
+  has a `name`). `scheme` is the bundle's `standard`; `iri` identifies the class and `documentation` is the link,
+  which neither the engine nor the tool fetches. `standardName` stays, and rendering is unchanged.
+* *Documentation pointers.* A bundle is *eligible* when it has a `name` and a `documentation` and no concept in the
+  snapshot anchors it with `exact` or `close`. The publisher opts a class in by giving its bundle a link.
+** The dictionary lookup runs first and is unchanged. Only when no whole-term lemma form has entries does the engine
+   compare the normalised whole term with the normalised `name` of the eligible bundles: exact equality, no lemma
+   forms, no `english`, no phrase, perspectives or contexts.
+** A hit returns `standardPointers`: `{standard, sources}` per bundle, ordered by `scheme` and then `iri` in byte
+   order, with the bundle's sources ordered by ID. `matchedForm` equals `normalizedTerm`; `missing` and `ambiguous`
+   are false; `candidates` and `alternatives` are empty. `NewMiss` returns false, so the host records no miss.
+** A lookup misses only when both the dictionary lookup and the pointer lookup find nothing; `standardPointers` is
+   omitted when empty. Every returned `standard`, pointer list and pointer `sources` belongs to the result.
+** At most 8 eligible bundles may share one normalised name; more rejects the snapshot.
+* *Partner edition.* No new rule: A.7 already requires every standard bundle, anchored or not, to carry its own
+  permitted `sourceIDs`, and the pointer shows nothing but that bundle and its sources.
+* *MCP tool.* A meaning gets `standard`, and the result gets `standard_pointers` with `standard_pointers_omitted`
+  (omitted at zero). Strings pass through `retrieved`; a pointer shows up to 5 sources with the existing source caps
+  and `sources_omitted`. Pointers are fitted in order within the existing output budget, counting the array's member
+  name, brackets and commas; the first pointer at its field caps always fits. The long and short descriptions of the
+  read tool tell pointers from ranked meanings.
+
+== Alternatives rejected
+
+* *Every bundle with a name gives a pointer.* A pointer without a link suppresses the miss and gives the user
+  nothing, and existing 1.0 payloads would change behaviour.
+* *Index every documented bundle, anchored or not.* The dictionary would normally win, but a class name with
+  punctuation is tokenised by the dictionary lookup and compared whole by the pointer lookup, so a class that has a
+  concept could answer as a pointer.
+* *Lemma forms and English names for pointers.* A class name is an identifier; inflecting it invites false hits.
+  Pointer names stay out of the dictionary vocabulary, so cues and scoring are untouched.
+* *A new collection for class names.* `standards[]` already is that collection.
+
+== Consequences
+
+=== Positive
+
+* An answer says which standard a name is from and links to it.
+* Out-of-scope class names are answered and no longer counted as wanted words.
+* A 1.0 payload loads as before and gains `standard` for its named display anchors.
+
+=== Negative
+
+* A reader older than this change accepts a 1.1 payload, ignores `documentation` and still reports pointer names as
+  misses.
+* A caller that treats empty `candidates` as a miss must read `missing` and `standardPointers`.
+* Which concept a class name belongs to, and whether two related classes are one concept or two, remain publisher
+  data: a searchable class name needs a strong anchor or a label, and a specialisation needs its own concept.

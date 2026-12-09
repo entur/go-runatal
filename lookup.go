@@ -89,6 +89,9 @@ type sense struct {
 
 // Lookup suggests the meanings of q.Term. It returns ErrInvalidInput for a query that breaks the input rules.
 //
+// When no whole-term lemma form has entries, the normalised whole term is compared with the names of the documented
+// standard classes no concept anchors strongly; a hit returns them as StandardPointers, otherwise the term is missing.
+//
 // Scoring (prototype-v1): the first whole-term lemma form found in the index selects the
 // entries; each entry is scored by status, sender, context, example cue and same-domain cue; the best entry per
 // concept wins (first on ties); concepts sharing a first exact anchor collapse to the best one. Ambiguity and the
@@ -107,7 +110,19 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 		}
 	}
 	if len(hits) == 0 {
-		res.Missing = true
+		ps, ok := e.pointers[p.normalized]
+		if !ok {
+			res.Missing = true
+			return res, nil
+		}
+		res.MatchedForm = p.normalized
+		res.StandardPointers = make([]StandardPointer, len(ps))
+		u := newSourceUnion(len(e.sources))
+		for i := range ps {
+			var d deps
+			d.add(ps[i].sources)
+			res.StandardPointers[i] = StandardPointer{Standard: ps[i].ref, Sources: e.sourcesWith(u, &d)}
+		}
 		return res, nil
 	}
 	ranked, cues := e.rank(&p, hits)
@@ -325,7 +340,8 @@ func (e *Engine) candidate(p *preparedQuery, s *sense, scratch *lookupScratch) C
 	}
 	d.add(c.sources, en.sources, en.standardSources, en.weightSources)
 	if c.standard != nil {
-		out.StandardName = c.standard.name
+		ref := c.standard.ref
+		out.StandardName, out.Standard = ref.Name, &ref
 		d.add(c.standard.association, c.standard.content)
 	}
 	if c.definition.text != "" {

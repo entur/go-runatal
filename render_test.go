@@ -90,8 +90,8 @@ func TestCandidateFields(t *testing.T) {
 	}
 }
 
-// TestResultsAreCopies checks that mutating a result does not change the engine, and that concurrent lookups
-// agree (run with -race).
+// TestResultsAreCopies checks that mutating a result, its standard references and its standard pointers included,
+// does not change the engine, and that concurrent lookups agree (run with -race).
 func TestResultsAreCopies(t *testing.T) {
 	e := mustInternal(t)
 	q := Query{Term: "billetten", Sender: "passenger", Phrase: "jeg finner ikke billetten"}
@@ -122,6 +122,31 @@ func TestResultsAreCopies(t *testing.T) {
 		})
 	}
 	wg.Wait()
+
+	quay := Query{Term: "plattform"}
+	pointer := Query{Term: "JourneyPattern"}
+	for range 2 {
+		r, err := e.Lookup(quay)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := r.Candidates[0].Standard; s == nil || s.Name != "Quay" || s.Documentation != "https://example.org/netex/Quay" {
+			t.Fatalf("standard = %+v", s)
+		}
+		r.Candidates[0].Standard.Documentation = "x"
+		r, err = e.Lookup(pointer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(r.StandardPointers) != 1 || r.StandardPointers[0].Standard.Name != "JourneyPattern" ||
+			r.StandardPointers[0].Sources[0].Title != "NeTEx (CEN/TS 16614)" {
+			t.Fatalf("pointers = %+v", r.StandardPointers)
+		}
+		r.StandardPointers[0].Standard.Name = "x"
+		r.StandardPointers[0].Sources[0].Title = "x"
+		r.StandardPointers[0].Sources = r.StandardPointers[0].Sources[:0]
+		r.StandardPointers[0] = StandardPointer{}
+	}
 }
 
 // TestStandardVocabularyIndependentOfAddressWith checks that standardVocabulary (default false) only adds the

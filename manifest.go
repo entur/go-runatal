@@ -25,7 +25,7 @@ type Manifest struct {
 	PublishedAt          time.Time `json:"publishedAt"`
 }
 
-// wireManifest is the manifest as published (schema 1.0).
+// wireManifest is the manifest as published (schema 1.x).
 type wireManifest struct {
 	SchemaMajor          int       `json:"schemaMajor"`
 	SchemaMinor          int       `json:"schemaMinor"`
@@ -38,7 +38,7 @@ type wireManifest struct {
 	PublishedAt          string    `json:"publishedAt"`
 }
 
-// DecodeManifest reads and validates a schema 1.0 manifest of at most 16 KiB. It rejects duplicate members,
+// DecodeManifest reads and validates a schema 1.x manifest of at most 16 KiB. It rejects duplicate members,
 // trailing data, an unknown schema major or required capability, an unknown edition and malformed fields.
 // Unknown optional members are ignored.
 func DecodeManifest(r io.Reader) (Manifest, error) {
@@ -100,7 +100,7 @@ func (m *Manifest) validate() error {
 	return nil
 }
 
-// checkVersion rejects an unknown schema major or any required capability (schema 1.0 defines none).
+// checkVersion rejects an unknown schema major or any required capability (schema 1.1 defines none).
 func checkVersion(major, minor int, capabilities []string) error {
 	if major != supportedSchemaMajor {
 		return fmt.Errorf("%w: schema major is not %d", ErrUnsupportedVersion, supportedSchemaMajor)
@@ -109,7 +109,7 @@ func checkVersion(major, minor int, capabilities []string) error {
 		return fmt.Errorf("%w: negative schema minor", ErrInvalidSnapshot)
 	}
 	if len(capabilities) > 0 {
-		return fmt.Errorf("%w: %d required capabilities; schema 1.0 defines none", ErrUnsupportedVersion, len(capabilities))
+		return fmt.Errorf("%w: %d required capabilities; schema 1.1 defines none", ErrUnsupportedVersion, len(capabilities))
 	}
 	return nil
 }

@@ -16,6 +16,8 @@ import (
 //	perspectives  passenger, developer (standardTerm, standard vocabulary, described), operator
 //	contexts      mode-rail, mode-water (described)
 //	schemes       pt (described), sales
+//	standards     one per anchored class, Quay with a documentation link; JourneyPattern documented and anchored by
+//	              no concept, so it is a documentation pointer
 //	concepts      quay, stop-place, line, service-journey (standardTerm), tariff-zone (close anchor only)
 //	weights       sj-rute observed 600; line-rute zero
 func partnerFixture() obj {
@@ -28,7 +30,7 @@ func partnerFixture() obj {
 	}
 	return obj{
 		"schemaMajor":          1,
-		"schemaMinor":          0,
+		"schemaMinor":          1,
 		"requiredCapabilities": arr{},
 		"edition":              "partner",
 		"sequence":             3,
@@ -60,7 +62,8 @@ func partnerFixture() obj {
 		},
 		"standards": arr{
 			obj{"id": "std-quay", "iri": "https://netex-cen.eu/ontology#Quay", "standard": "NeTEx", "name": "Quay",
-				"english": "quay", "definition": "A place where passengers board or alight.", "sourceIDs": src("netex")},
+				"english": "quay", "definition": "A place where passengers board or alight.",
+				"documentation": "https://example.org/netex/Quay", "sourceIDs": src("netex")},
 			obj{"id": "std-stopplace", "iri": "https://netex-cen.eu/ontology#StopPlace", "standard": "NeTEx",
 				"name": "StopPlace", "english": "stop place", "sourceIDs": src("netex")},
 			obj{"id": "std-line", "iri": "https://netex-cen.eu/ontology#Line", "standard": "NeTEx", "name": "Line",
@@ -69,6 +72,9 @@ func partnerFixture() obj {
 				"name": "ServiceJourney", "english": "service journey", "sourceIDs": src("netex")},
 			obj{"id": "std-tariffzone", "iri": "https://netex-cen.eu/ontology#TariffZone", "standard": "NeTEx",
 				"name": "TariffZone", "english": "tariff zone", "sourceIDs": src("netex", "transmodel")},
+			obj{"id": "std-journeypattern", "iri": "https://netex-cen.eu/ontology#JourneyPattern", "standard": "NeTEx",
+				"name": "JourneyPattern", "documentation": "https://example.org/netex/JourneyPattern",
+				"sourceIDs": src("entur-partner-docs", "netex")},
 		},
 		"concepts": arr{
 			obj{
@@ -146,6 +152,7 @@ func partnerManifestFor(body []byte) Manifest {
 	sum := sha256.Sum256(body)
 	return Manifest{
 		SchemaMajor:          1,
+		SchemaMinor:          1,
 		RequiredCapabilities: []string{},
 		Edition:              EditionPartner,
 		Sequence:             3,

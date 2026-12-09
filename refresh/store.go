@@ -238,7 +238,7 @@ func (s *Store) fetch(ctx context.Context, installed *runatal.Engine) (*runatal.
 	return engine, CategoryNone
 }
 
-// sameManifest reports whether m is exactly the manifest the installed engine was loaded from. Schema 1.0 defines
+// sameManifest reports whether m is exactly the manifest the installed engine was loaded from. Schema 1.x defines
 // no capabilities, so a loaded engine required none.
 func sameManifest(m *runatal.Manifest, installed *runatal.Metadata) bool {
 	return len(m.RequiredCapabilities) == 0 &&

@@ -1,4 +1,4 @@
-= Runatal contract (schema 1.0)
+= Runatal contract (schema 1.1)
 :toc:
 :toclevels: 2
 :appendix-caption!:
@@ -23,11 +23,12 @@ a store or a tool package serves exactly one *view*: `InternalView` reads the in
 partner edition. In this document an *internal host* is a server that serves the internal view to employees, a
 *partner host* one that serves the partner view to partners, and a *publisher* writes snapshots.
 
-This document is normative. It defines the schema 1.0 wire format, the `prototype-v1` rules profile, the
-`nfc-casefold-v1` normalisation profile and the `tiebreak-v1` weight policy, and what the three packages do. "A
-publisher must" and "a host must" state what a publisher or host has to do to interoperate; everything else states
-what the library does. Code comments cite sections by title (`doc/contract.adoc, "Refresh"`) or appendix number
-(`doc/contract.adoc, Appendix A.2`). A change to the contract changes this document in the same change as the code.
+This document is normative. It defines the schema 1.1 wire format (schema 1.0 remains a supported wire version),
+the `prototype-v1` rules profile, the `nfc-casefold-v1` normalisation profile and the `tiebreak-v1` weight policy, and
+what the three packages do. "A publisher must" and "a host must" state what a publisher or host has to do to
+interoperate; everything else states what the library does. Code comments cite sections by title
+(`doc/contract.adoc, "Refresh"`) or appendix number (`doc/contract.adoc, Appendix A.2`). A change to the contract
+changes this document in the same change as the code.
 
 The root and `refresh` packages depend only on the standard library and `golang.org/x/text`. `mcptool` adds go-mcpkit
 (v0.7.0 or later) and the modules it pulls in, and never imports `refresh`. No package starts goroutines of its own,
@@ -54,8 +55,11 @@ reads the environment, logs or keeps mutable package state.
   lower sequence, and an equal sequence with a different manifest ("Refresh").
 * *Keys.* The module owns the object key layout (A.2).
 * *Evolution.*
-** A `schemaMajor` other than `1`, any entry in `requiredCapabilities` (schema 1.0 defines none) or any profile value
+** A `schemaMajor` other than `1`, any entry in `requiredCapabilities` (schema 1.1 defines none) or any profile value
    other than those in A.3 is unsupported.
+** Schema 1.1 adds one optional member, `standards[].documentation` (A.3). A reader applies a member's field rules
+   only from the minor that defines it: in a 1.0 payload `documentation` is an unknown member (A.1). Payloads of both
+   minors load.
 ** A minor version adds only optional members that change no permission or scoring semantics. Readers ignore unknown
    members (A.1). A change that old readers must enforce needs a new major or a required capability.
 ** The schema major is part of every key, so streams of two majors can be published side by side while consumers
@@ -80,9 +84,10 @@ A payload that cannot be read (an error from the reader) gives an error without 
 === Engine
 
 `Load(r, manifest, LoadOptions{View: v})` builds an *engine* for one view. The engine is immutable after `Load` and
-safe for concurrent use; every result is a fresh copy. `Metadata()` returns the snapshot's identity: `edition`,
-`schemaMajor`, `schemaMinor`, `sequence`, `publishedAt`, `object`, `bytes`, `sha256`, `rulesVersion`,
-`normalizationVersion`, `weightPolicyVersion` and the counts `concepts`, `lookupEntries` and `sources`.
+safe for concurrent use; every result is a fresh copy, down to each `standard`, `standardPointers` list and pointer
+`sources`, so a caller that changes one reaches neither the engine nor another result. `Metadata()` returns the
+snapshot's identity: `edition`, `schemaMajor`, `schemaMinor`, `sequence`, `publishedAt`, `object`, `bytes`, `sha256`,
+`rulesVersion`, `normalizationVersion`, `weightPolicyVersion` and the counts `concepts`, `lookupEntries` and `sources`.
 
 `Lookup(Query{Term, Phrase, Sender, Recipient, Contexts})` validates the query ("Text handling") and answers it from
 the engine's snapshot. A missing recipient falls back to the sender. A missing sender gives neutral scoring.
@@ -90,8 +95,20 @@ the engine's snapshot. A missing recipient falls back to the sender. A missing s
 === Matching
 
 The term is expanded into whole-term lemma forms in order ("Text handling"). The first form that has lookup entries
-(A.5) is the `matchedForm`, and its entries are the hits. When no form has entries, the result has `missing: true`,
-empty `candidates` and `alternatives` and `ambiguous: false`.
+(A.5) is the `matchedForm`, and its entries are the hits.
+
+*Standard pointers.* Only when no form has entries, the engine compares the term's normalised whole form
+(`normalizedTerm`) with the normalised `name` of every *eligible* standard bundle: one with a `name` and a
+`documentation` link (A.3) that no concept in the snapshot anchors with `exact` or `close`. The comparison is exact
+equality: no lemma forms, no `english`, and the phrase, perspectives and contexts take no part. Pointer names are not
+in the dictionary vocabulary, so they change no cue or score. A hit gives `standardPointers`, one per eligible bundle
+with that name, ordered by `scheme` and then `iri` in byte order. `matchedForm` is then `normalizedTerm`, `ambiguous`
+is false, and `candidates` and `alternatives` are empty. A bundle that a concept anchors strongly is never a pointer:
+its class answers through the dictionary, even when a punctuated name such as `Frame-Link` is tokenised there and
+does not match.
+
+*Miss.* When neither the dictionary lookup nor the pointer lookup finds anything, the result has `missing: true`, an
+empty `matchedForm`, empty `candidates` and `alternatives`, no `standardPointers` and `ambiguous: false`.
 
 === Rule score (`prototype-v1`)
 
@@ -188,7 +205,8 @@ best entry's contexts.
   a gloss whose normalised form differs from the head's, otherwise `Head`.
 
 A concept's *standard display* (`standardName`) is the `name` of the standard of its first `exact` anchor, or of its
-first `close` anchor when it has no exact one, when that standard has a `name`.
+first `close` anchor when it has no exact one, when that standard has a `name`. The meaning's `standard` reference
+comes from the same bundle.
 
 === Result
 
@@ -197,18 +215,26 @@ first `close` anchor when it has no exact one, when that standard has a `name`.
 | Field (JSON) | Meaning
 
 | `normalizedTerm` | The term in lookup key form ("Text handling").
-| `missing` | No form of the term has entries ("Missing words").
-| `matchedForm` | The normalised form that matched; empty when missing.
+| `missing` | Neither a lookup entry nor a standard pointer matched ("Matching", "Missing words").
+| `matchedForm` | The normalised form that matched, `normalizedTerm` for standard pointers; empty when missing.
 | `ambiguous` | As above.
 | `candidates` | The shortlist, best first.
 | `alternatives` | Every other matched referent, best first.
+| `standardPointers` | The standard pointers ("Matching"), each `{standard, sources}`: the bundle's standard reference
+and its own sources (A.4). Omitted when empty.
 | `snapshot` | The `Metadata` of the engine that answered.
 |===
 
-A meaning (`Candidate`) has `conceptID`, `preferredLabel`, `text`, `standardName`, `definition` (the concept's `nb`
-definition), `scope` (its first scope note in `nb` or without a language), `ruleScore`, `observed`, `editorial`,
-`rankMillis`, `reasons` (`code`, `value`, `points`), `confidence` (`level`, `basis`, `ruleMargin`) and `sources`
-(A.4). There is no "official", "decided" or "correct" field.
+A meaning (`Candidate`) has `conceptID`, `preferredLabel`, `text`, `standardName`, `standard` (omitted when there is no
+standard display), `definition` (the concept's `nb` definition), `scope` (its first scope note in `nb` or without a
+language), `ruleScore`, `observed`, `editorial`, `rankMillis`, `reasons` (`code`, `value`, `points`), `confidence`
+(`level`, `basis`, `ruleMargin`) and `sources` (A.4). There is no "official", "decided" or "correct" field.
+
+A *standard reference* (`standard`) is `{scheme, name, iri, documentation}` from one standard bundle (A.3): `scheme` is
+the bundle's `standard`, `name` its `name`, `iri` its `iri`, which identifies the class, and `documentation` its
+documentation link, the stored string exactly as written, omitted when the bundle has none. Neither the engine nor the
+tool fetches `iri` or `documentation`; they are data to show. A meaning's `standard` and `standardName` come from the
+same bundle, with the same sources.
 
 == Text handling
 
@@ -430,11 +456,13 @@ A failed attempt is an `*Error` naming its category. It unwraps to `ErrInvalidSn
 
 A host records the terms Runatal does not know, so curators can see what people search for and add it.
 
-* A lookup *misses* when no whole-term form of the term has entries: `missing: true`, with empty `candidates` and
-  `alternatives`. Invalid input (`ErrInvalidInput`) and an unavailable store (`ErrUnavailable`) are errors, not
-  misses.
+* A lookup *misses* when neither the dictionary lookup nor the pointer lookup finds anything ("Matching"):
+  `missing: true`, with empty `candidates` and `alternatives` and no `standardPointers`. A lookup that returns
+  standard pointers is not a miss: the term names a standard class the dictionary leaves out on purpose. Invalid
+  input (`ErrInvalidInput`) and an unavailable store (`ErrUnavailable`) are errors, not misses.
 * Every result carries `normalizedTerm`, the term in lookup key form, so «Ruta» and « ruta » count as one word.
-* `NewMiss(query, result, at)` returns the record for a missed lookup, and false for a lookup that found a meaning.
+* `NewMiss(query, result, at)` returns the record for a missed lookup, and false for a lookup that found a meaning or
+  a standard pointer.
   `query` must be the query that produced `result`.
 +
 [cols="2,5"]
@@ -945,6 +973,8 @@ its cap, the empty string.
 | `ambiguous` | `ambiguous` |
 | `candidates`, `alternatives` | Meanings, below; always present | 8 meanings each
 | `candidates_omitted`, `alternatives_omitted` | Meanings left out; omitted when 0 |
+| `standard_pointers` | Standard pointers, below; omitted when there are none | 8 pointers (the engine's limit)
+| `standard_pointers_omitted` | Pointers left out; omitted when 0 |
 | `snapshot.edition` | Structural | 64
 | `snapshot.sequence` | `sequence` |
 | `snapshot.published_at` | `publishedAt`, RFC 3339 in UTC, whole seconds |
@@ -959,6 +989,7 @@ A meaning:
 | `concept_id` | Opaque; `""` when it cannot be shown exactly | 512
 | `text`, `preferred_label` | Inline | 512
 | `standard_name` | Inline; omitted when empty | 512
+| `standard` | A standard reference, below; omitted when the meaning has none |
 | `definition` | Block; omitted when empty | 4,096
 | `scope` | Block; omitted when empty | 2,048
 | `confidence.level`, `confidence.basis` | Structural | 64
@@ -974,16 +1005,32 @@ A meaning:
 | `sources_omitted` | Sources left out; omitted when 0 | 5 sources
 |===
 
+A standard reference (`standard`, in a meaning or a pointer):
+
+[cols="2,2,1"]
+|===
+| Field | Source and treatment | Cap (bytes)
+
+| `scheme`, `name` | Inline | 512
+| `iri`, `documentation` | Opaque; omitted when empty or when it cannot be shown exactly | 1,024
+|===
+
+A valid `documentation` link (A.3) is at most 1,024 bytes by the same measure and so is always shown unchanged.
+
+A standard pointer has `standard`, and `sources` and `sources_omitted` as a meaning has them (5 sources).
+
 === Output budget
 
 * The envelope is at most 48 KiB (49,152 bytes). The kit's per-string backstop is 4,096 bytes, which no projected
   string exceeds.
 * The payload budget is 48,640 bytes: 512 bytes are reserved for the envelope root, an `event_id` of at most 128 bytes
   and the omitted counters.
-* Lists keep their order. `reasons` stop at 8 and `sources` at 5 per meaning. `candidates`, then `alternatives`, stop
-  at 8 each, or at the first meaning whose encoding (plus a separating comma) would take the payload past its budget.
-  The counters say how many were left out.
-* One meaning at its field caps is far below the budget, so the best candidate is always shown.
+* Lists keep their order. `reasons` stop at 8 and `sources` at 5 per meaning or pointer. `candidates`, then
+  `alternatives`, stop at 8 each, or at the first meaning whose encoding (plus a separating comma) would take the
+  payload past its budget. `standard_pointers` then stop at the first pointer that would; the first pointer also
+  counts the member name, its brackets and its comma. The counters say how many were left out.
+* One meaning or one pointer at its field caps is far below the budget, so the best candidate and the first pointer
+  are always shown.
 
 === Failures of `suggest_word_meaning`
 
@@ -1010,7 +1057,7 @@ fallback text. Nothing from it is shown, recorded as a miss or saved. A store al
 edition; this catches a store built for one view passed to `Package` with the other.
 
 *Misses.* For a result with `missing: true`, the handler builds the record with `NewMiss` and passes it to `OnMiss`
-after the edition guard, before returning the result.
+after the edition guard, before returning the result. A result with standard pointers is not a miss.
 
 === Wording
 
@@ -1034,8 +1081,10 @@ empty unless known.
 In both views:
 
 * The description says that the result is a weighted guide, never a definitive answer; that confidence is not a
-  probability; to say when a word is ambiguous and to cite the sources; that `missing: true` means the word is not
-  known yet; and that unknown words are recorded without the phrase, so personal data must never be put in `term`.
+  probability; to say when a word is ambiguous and to cite the sources; that `standard_pointers` are not ranked meanings
+  but classes of a data standard that the guide does not explain, whose documentation link is to be shown; that
+  `missing: true` means neither a meaning nor a standard pointer was found; and that unknown words are recorded
+  without the phrase, so personal data must never be put in `term`.
 * Each tool has a short description for Microsoft 365 endpoints of at most 1,024 code points that names only that tool.
 * No client-visible text (title, description, failure text or schema description) names Runatal or any team, channel
   or product. A team and channel come only from `Options.Contact`. A host that wants to name its own
@@ -1062,9 +1111,10 @@ process. The host:
 * supplies the internal contact (`Options.Contact`) and any wording about its own products.
 
 [appendix]
-== Appendix A: schema 1.0 wire format
+== Appendix A: schema 1.1 wire format
 
-This appendix is the publisher-facing definition of the schema 1.0 manifest and payload.
+This appendix is the publisher-facing definition of the schema 1.1 manifest and payload. Schema 1.0 is the same
+without `standards[].documentation` and remains supported: a reader loads payloads of both minors.
 
 === A.1 JSON rules
 
@@ -1098,6 +1148,7 @@ This appendix is the publisher-facing definition of the schema 1.0 manifest and 
 ** _Note text_ (definitions, scope notes, standard definitions, descriptions): nonblank, at most 8,192 bytes.
 ** _Display text_ (source `title`, `uri`, `audience`, `classification`; standard `iri` and `standard`): nonblank, at
    most 1,024 bytes.
+** _Link text_ (standard `documentation`, schema 1.1): the rule in A.3.
 * *IDs.*
 ** Fact IDs (sources, schemes, standards, concepts, preferred labels, labels, examples): 1..512 bytes of valid UTF-8,
    with no whitespace or control characters.
@@ -1115,7 +1166,7 @@ This appendix is the publisher-facing definition of the schema 1.0 manifest and 
 
 | `schemaMajor` | yes | Integer; must be `1`, otherwise unsupported. Absent reads as 0, which is unsupported.
 | `schemaMinor` | no | Integer ≥ 0; absent or null is 0. Must equal the payload's.
-| `requiredCapabilities` | yes | Array of strings. Schema 1.0 defines none, so any entry is an unsupported
+| `requiredCapabilities` | yes | Array of strings. Schema 1.1 defines none, so any entry is an unsupported
 capability. Absent or null is invalid.
 | `edition` | yes | `internal` or `partner`; anything else is invalid. Must match the engine's view.
 | `sequence` | yes | Integer ≥ 1, increasing per publication within an edition and major.
@@ -1180,7 +1231,16 @@ are fact IDs. All are unique. The optional description and its `sourceIDs` are a
 * `id` (fact ID, unique) and `iri` (display text, unique across standards);
 * `standard` (required display text, for example `NeTEx`);
 * optional `name` and `english` (term text) and `definition` (note text);
+* optional `documentation` (schema 1.1): a link to the class's documentation. It is an absolute URL with scheme
+  `https` and a nonempty host, without userinfo; ASCII only, without whitespace, control characters or backslashes;
+  every `%` starts a valid percent escape (two hex digits); at most 1,024 bytes JSON-encoded as `encoding/json` writes
+  it, quotes excluded (`"` counts 2 bytes and `<`, `>`, `&` 6 each). Absent or `null` means unset. It is standard
+  content, covered by the bundle's `sourceIDs`, and is served exactly as written. In a 1.0 payload the member is
+  unknown and is not checked or used;
 * `sourceIDs` (required; never inherited).
++
+A bundle with a `name` and a `documentation` that no concept anchors with `exact` or `close` is *eligible* as a
+standard pointer ("Matching"). At most 8 eligible bundles may share one normalised `name`.
 
 `concepts[]`:: At most 10,000 entries. Each has:
 * `id` (fact ID, unique);
@@ -1241,6 +1301,7 @@ the whole snapshot.
 ** a translation shown in the text;
 ** the first example with the best example cue;
 ** for a same-domain cue, the phrase-lemma entries in that scheme and their concepts.
+* A standard pointer's `sources` are exactly its bundle's own `sourceIDs`, distinct and ordered by source ID.
 * The engine stores each distinct set once and unions sets per candidate, so retained provenance is bounded by the
   lists written in the payload.
 
@@ -1291,6 +1352,8 @@ Broad, narrow and related anchors create no entries.
 | Phrase text | 4,096 bytes, 2,048 runes, 256 tokens
 | Note text | 8,192 bytes
 | Display text | 1,024 bytes
+| Standard `documentation` | 1,024 bytes JSON-encoded, quotes excluded
+| Eligible standard bundles per normalised `name` | 8
 | Fact ID | 1..512 bytes
 | Perspective and context ID | 1..64 bytes
 | Language tag | 1..35 characters
@@ -1322,6 +1385,8 @@ installs a partner publication, and a refresh store keeps its previous engine.
   list it carries must name permitted sources only.
 * *Relations.* A relation's `targetID` must name a concept in the payload; that concept is itself subject to these
   rules.
+* *Standard pointers.* An eligible bundle that no concept anchors strongly is served as a standard pointer
+  ("Matching"); like every bundle it already carries its own permitted `sourceIDs`, so pointers add no rule.
 * *Guarantees.* Because every fact in an accepted artifact is permitted:
 ** a concept has permitted backing and at least one permitted preferred label, its rendering fallback (A.3 requires
    one);

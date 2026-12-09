@@ -20,6 +20,8 @@ func poisoned() runatal.Result {
 	c := runatal.Candidate{
 		ConceptID: trust.Poison("concept"), PreferredLabel: trust.Poison("label"), Text: trust.Poison("text"),
 		StandardName: trust.Poison("standard"), Definition: trust.Poison("definition"), Scope: trust.Poison("scope") + trust.InvalidUTF8(),
+		Standard: &runatal.Standard{Scheme: trust.Poison("scheme"), Name: trust.Poison("name"), IRI: trust.Poison("iri"),
+			Documentation: trust.Poison("documentation")},
 		Reasons:    []runatal.Reason{{Code: runatal.ReasonCode(trust.Unsafe), Value: trust.Poison("value"), Points: 1}},
 		Confidence: runatal.Confidence{Level: runatal.ConfidenceLevel(trust.JSONBreakout), Basis: runatal.ConfidenceBasis(trust.Unsafe)},
 		Sources:    []runatal.Source{src, src},
@@ -27,7 +29,8 @@ func poisoned() runatal.Result {
 	return runatal.Result{
 		NormalizedTerm: trust.Poison("term"), MatchedForm: trust.Poison("form"),
 		Candidates: []runatal.Candidate{c}, Alternatives: []runatal.Candidate{c},
-		Snapshot: runatal.Metadata{Edition: runatal.EditionInternal, Sequence: 1},
+		StandardPointers: []runatal.StandardPointer{{Standard: *c.Standard, Sources: c.Sources}},
+		Snapshot:         runatal.Metadata{Edition: runatal.EditionInternal, Sequence: 1},
 	}
 }
 
@@ -52,13 +55,18 @@ func TestProjectTrust(t *testing.T) {
 		"reason.code": {m.Reasons[0].Code, codeBytes}, "reason.value": {m.Reasons[0].Value, valueBytes},
 		"source.title": {m.Sources[0].Title, titleBytes}, "source.audience": {m.Sources[0].Audience, codeBytes},
 		"source.classification": {m.Sources[0].Classification, codeBytes},
+		"standard.scheme":       {m.Standard.Scheme, termBytes}, "standard.name": {m.Standard.Name, termBytes},
+		"pointer.standard.name": {out.StandardPointers[0].Standard.Name, termBytes},
+		"pointer.source.title":  {out.StandardPointers[0].Sources[0].Title, titleBytes},
 	} {
 		trust.AssertWithinJSONBudget(t, field, budget.v, budget.max+2) // the budget excludes the quotes
 		if budget.v == "" {
 			t.Errorf("%s is empty", field)
 		}
 	}
-	for field, v := range map[string]string{"concept_id": m.ConceptID, "source.id": m.Sources[0].ID, "source.uri": m.Sources[0].URI} {
+	for field, v := range map[string]string{"concept_id": m.ConceptID, "source.id": m.Sources[0].ID, "source.uri": m.Sources[0].URI,
+		"standard.iri": m.Standard.IRI, "standard.documentation": m.Standard.Documentation,
+		"pointer.standard.documentation": out.StandardPointers[0].Standard.Documentation} {
 		if v != "" {
 			t.Errorf("%s = %q, want it dropped", field, v)
 		}
@@ -107,7 +115,7 @@ func huge() runatal.Result {
 		Audience: strings.Repeat("a", 1_024), Classification: strings.Repeat("c", 1_024)}
 	c := runatal.Candidate{
 		ConceptID: strings.Repeat("c", 512), PreferredLabel: term, Text: term + " (" + term + ")", StandardName: term,
-		Definition: note, Scope: note,
+		Standard: hugeStandard(), Definition: note, Scope: note,
 		Reasons: make([]runatal.Reason, 20), Sources: make([]runatal.Source, 60),
 	}
 	for i := range c.Reasons {
@@ -123,6 +131,67 @@ func huge() runatal.Result {
 		r.Alternatives = append(r.Alternatives, c)
 	}
 	return r
+}
+
+// hugeStandard is a standard reference at its contract maximum: display text of characters that encoding/json
+// escapes, a term-text name, a 1,024-byte IRI and a documentation link of 1,024 bytes JSON-encoded.
+func hugeStandard() *runatal.Standard {
+	return &runatal.Standard{Scheme: strings.Repeat(`"`, 1_024), Name: strings.Repeat("<", 128), IRI: strings.Repeat("u", 1_024),
+		Documentation: "https://example.org/" + strings.Repeat("a", 1_004)}
+}
+
+// TestProjectPointerBudget: standard pointers at their bounds (8 pointers, every string at its maximum, far more
+// sources than the cap) keep their order, show the documentation link exactly, count what they leave out, always
+// show the first pointer and keep the envelope within 48 KiB.
+func TestProjectPointerBudget(t *testing.T) {
+	src := huge().Candidates[0].Sources
+	r := runatal.Result{NormalizedTerm: strings.Repeat("<", 128), MatchedForm: strings.Repeat("<", 128),
+		Candidates: []runatal.Candidate{}, Alternatives: []runatal.Candidate{},
+		Snapshot: runatal.Metadata{Edition: runatal.EditionInternal, Sequence: 1 << 62}}
+	for range 8 {
+		r.StandardPointers = append(r.StandardPointers, runatal.StandardPointer{Standard: *hugeStandard(), Sources: src})
+	}
+	out, err := project(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.StandardPointers) == 0 || out.PointersOmitted == 0 || len(out.StandardPointers)+out.PointersOmitted != 8 {
+		t.Fatalf("shown %d pointers, omitted %d, of 8", len(out.StandardPointers), out.PointersOmitted)
+	}
+	sp := out.StandardPointers[0]
+	if sp.Standard.Documentation != hugeStandard().Documentation || sp.Standard.IRI != hugeStandard().IRI {
+		t.Errorf("documentation %q, iri %q: want them exactly", sp.Standard.Documentation, sp.Standard.IRI)
+	}
+	if len(sp.Sources) != maxSources || sp.SourcesOmitted != len(src)-maxSources {
+		t.Errorf("sources %d (+%d omitted)", len(sp.Sources), sp.SourcesOmitted)
+	}
+	single, err := encodedSize(sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if single > payloadBytes/2 {
+		t.Errorf("one pointer at its caps is %d bytes; keep it well below the payload budget %d", single, payloadBytes)
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(output.Envelope{SchemaVersion: output.SchemaVersion, EventID: strings.Repeat("e", 128), UntrustedData: data})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) > payloadBytes || len(wire) > maxEnvelopeBytes {
+		t.Errorf("payload %d bytes (budget %d), envelope %d bytes (budget %d)", len(data), payloadBytes, len(wire), maxEnvelopeBytes)
+	}
+	t.Logf("envelope %d bytes: %d pointers; one pointer at its caps is %d bytes", len(wire), len(out.StandardPointers), single)
+	// Without pointers, neither the list nor its counter is encoded.
+	none, err := project(huge())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := json.Marshal(none); strings.Contains(string(raw), "standard_pointers") {
+		t.Error("a result without pointers encodes standard_pointers")
+	}
 }
 
 // TestProjectBudget proves the output budget on the largest result: the best candidate is always shown, every list

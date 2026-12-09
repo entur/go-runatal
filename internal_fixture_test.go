@@ -41,6 +41,8 @@ const (
 //	contexts      mode-rail, mode-bus, mode-water (described), mode-tram, mode-air, format-netex (described),
 //	              format-siri, format-gtfs
 //	schemes       pt (described), sales (described without sources)
+//	standards     one per anchored class, Quay with a documentation link; JourneyPattern documented and anchored by
+//	              no concept, so it is a documentation pointer
 //	concepts      quay, stop-place, line, service-journey (standardTerm), dated-service-journey (standardTerm),
 //	              replacement-journey (related anchor only), ticket (no anchor), tariff-zone (close anchor only),
 //	              booking-area
@@ -61,6 +63,7 @@ const (
 //	sone (soner)           tariff-zone, in the sales scheme with ticket
 //	tariff zone            tariff-zone: the English name of its close anchor
 //	bestillingsområde      booking-area
+//	JourneyPattern         no concept: a documentation pointer
 func internalFixture() obj {
 	src := func(ids ...string) arr {
 		out := arr{}
@@ -71,7 +74,7 @@ func internalFixture() obj {
 	}
 	return obj{
 		"schemaMajor":          1,
-		"schemaMinor":          0,
+		"schemaMinor":          1,
 		"requiredCapabilities": arr{},
 		"edition":              "internal",
 		"sequence":             internalSequence,
@@ -120,7 +123,8 @@ func internalFixture() obj {
 		},
 		"standards": arr{
 			obj{"id": "std-quay", "iri": "https://netex-cen.eu/ontology#Quay", "standard": "NeTEx", "name": "Quay",
-				"english": "quay", "definition": "A place where passengers board or alight from vehicles.", "sourceIDs": src("netex")},
+				"english": "quay", "definition": "A place where passengers board or alight from vehicles.",
+				"documentation": "https://example.org/netex/Quay", "sourceIDs": src("netex")},
 			obj{"id": "std-stopplace", "iri": "https://netex-cen.eu/ontology#StopPlace", "standard": "NeTEx",
 				"name": "StopPlace", "english": "stop place", "sourceIDs": src("netex")},
 			obj{"id": "std-line", "iri": "https://netex-cen.eu/ontology#Line", "standard": "NeTEx", "name": "Line",
@@ -131,6 +135,9 @@ func internalFixture() obj {
 				"name": "DatedServiceJourney", "english": "dated service journey", "sourceIDs": src("netex", "transmodel")},
 			obj{"id": "std-tariffzone", "iri": "https://netex-cen.eu/ontology#TariffZone", "standard": "NeTEx",
 				"name": "TariffZone", "english": "tariff zone", "sourceIDs": src("netex")},
+			obj{"id": "std-journeypattern", "iri": "https://netex-cen.eu/ontology#JourneyPattern", "standard": "NeTEx",
+				"name": "JourneyPattern", "documentation": "https://example.org/netex/JourneyPattern?view=class&lang=en",
+				"sourceIDs": src("netex", "transmodel")},
 		},
 		"concepts": arr{
 			obj{
@@ -268,6 +275,7 @@ func internalManifestFor(t testing.TB, body []byte) Manifest {
 	}
 	return Manifest{
 		SchemaMajor:          1,
+		SchemaMinor:          1,
 		RequiredCapabilities: []string{},
 		Edition:              EditionInternal,
 		Sequence:             internalSequence,

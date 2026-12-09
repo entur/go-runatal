@@ -1,6 +1,8 @@
 package runatal
 
-// Wire types of the schema 1.0 payload. They mirror the JSON exactly and stay unexported; Load validates them and
+import "encoding/json/jsontext"
+
+// Wire types of the schema 1.1 payload (1.0 is the same without standards[].documentation). They mirror the JSON exactly and stay unexported; Load validates them and
 // builds the engine's own index. Optional members are pointers or idList so absence can be told apart from an
 // explicit value. Unknown members are ignored (later minor versions may add optional fields).
 //
@@ -60,15 +62,17 @@ type wireRef struct {
 }
 
 // wireStandard is one standard content bundle: the description of one anchor IRI (NeTEx, SIRI or Transmodel),
-// materialised once by the publisher. It always carries its own sourceIDs.
+// materialised once by the publisher. It always carries its own sourceIDs. Documentation (schema 1.1) stays raw JSON:
+// a 1.0 payload may hold it as an unknown member of any kind, so Load interprets it only at schemaMinor 1 or higher.
 type wireStandard struct {
-	ID         string  `json:"id"`
-	IRI        string  `json:"iri"`
-	Standard   string  `json:"standard"`
-	Name       *string `json:"name"`
-	English    *string `json:"english"`
-	Definition *string `json:"definition"`
-	SourceIDs  idList  `json:"sourceIDs"`
+	ID            string         `json:"id"`
+	IRI           string         `json:"iri"`
+	Standard      string         `json:"standard"`
+	Name          *string        `json:"name"`
+	English       *string        `json:"english"`
+	Definition    *string        `json:"definition"`
+	Documentation jsontext.Value `json:"documentation"`
+	SourceIDs     idList         `json:"sourceIDs"`
 }
 
 type wireConcept struct {

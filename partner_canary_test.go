@@ -219,12 +219,13 @@ func TestPartnerResultsIgnoreOrder(t *testing.T) {
 // from the validated partner payload.
 func TestPartnerRejectsWhatInternalServes(t *testing.T) {
 	visible := map[string]Query{
-		"concept backing":    {Term: canary},
-		"preferred label":    {Term: canary},
-		"alternative label":  {Term: canary},
-		"hidden label":       {Term: canary},
-		"anchor association": {Term: canary},
-		"standard content":   {Term: canary},
+		"concept backing":       {Term: canary},
+		"preferred label":       {Term: canary},
+		"alternative label":     {Term: canary},
+		"hidden label":          {Term: canary},
+		"anchor association":    {Term: canary},
+		"standard content":      {Term: canary},
+		"documentation pointer": {Term: canary},
 	}
 	for _, f := range partnerFacts() {
 		t.Run(f.kind, func(t *testing.T) {

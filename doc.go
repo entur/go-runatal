@@ -5,7 +5,7 @@
 //
 // Data arrives as a published snapshot: a small manifest (see [DecodeManifest]) that names an immutable payload,
 // which [Load] verifies (size and SHA-256), decodes and validates before building an immutable [Engine]. The
-// snapshot contract (schema 1.0) is specified in doc/contract.adoc.
+// snapshot contract (schema 1.1) is specified in doc/contract.adoc.
 //
 // An engine serves exactly one [View]: [InternalView] (Entur employees) or [PartnerView] (partners), each from its own
 // separately published edition. A partner payload is validated in full before indexing: every fact must carry its

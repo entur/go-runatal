@@ -37,17 +37,21 @@ func loadFixture(t *testing.T, manifest, payload string, v runatal.View) *runata
 }
 
 // TestEngine serves the tool from real engines over the internal and the partner fixture: a match rendered for
-// the recipient, a miss handed to OnMiss, and an unknown perspective refused with the invalid-input text.
+// the recipient, a standard pointer with its link shown exactly and no miss recorded, a miss handed to OnMiss, and
+// an unknown perspective refused with the invalid-input text.
 func TestEngine(t *testing.T) {
 	for _, tc := range []struct {
 		view              runatal.View
 		manifest, payload string
 		args              map[string]any
+		documentation     string // of the fixture's JourneyPattern bundle
 	}{
 		{runatal.InternalView, "../testdata/internal/manifest.json", "../testdata/internal/snapshot.json",
-			map[string]any{"term": "rute", "sender": "customer-service", "phrase": "rute 31 er innstilt"}},
+			map[string]any{"term": "rute", "sender": "customer-service", "phrase": "rute 31 er innstilt"},
+			"https://example.org/netex/JourneyPattern?view=class&lang=en"},
 		{runatal.PartnerView, "../testdata/partner/manifest.json", "../testdata/partner/snapshot.json",
-			map[string]any{"term": "spor", "sender": "passenger", "recipient": "developer", "contexts": []string{"mode-rail"}}},
+			map[string]any{"term": "spor", "sender": "passenger", "recipient": "developer", "contexts": []string{"mode-rail"}},
+			"https://example.org/netex/JourneyPattern"},
 	} {
 		t.Run(tc.view.String(), func(t *testing.T) {
 			e := loadFixture(t, tc.manifest, tc.payload, tc.view)
@@ -73,6 +77,13 @@ func TestEngine(t *testing.T) {
 					}
 					if got.Snapshot.Edition != string(e.Metadata().Edition) || got.Snapshot.Sequence != e.Metadata().Sequence {
 						t.Errorf("snapshot = %+v", got.Snapshot)
+					}
+				}},
+				{Tool: ToolName, Arguments: map[string]any{"term": "JourneyPattern"}, Check: func(t testing.TB, res *mcp.CallToolResult) {
+					_, got := payloadOf[result](t, res)
+					if got.Missing || len(got.Candidates) != 0 || len(got.StandardPointers) != 1 ||
+						got.StandardPointers[0].Standard.Documentation != tc.documentation || got.StandardPointers[0].Standard.Name != "JourneyPattern" {
+						t.Errorf("payload = %+v, want one standard pointer", got)
 					}
 				}},
 				{Tool: ToolName, Arguments: map[string]any{"term": "Xyzzy "}, Check: func(t testing.TB, res *mcp.CallToolResult) {
