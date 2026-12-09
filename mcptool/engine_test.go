@@ -81,7 +81,7 @@ func TestEngine(t *testing.T) {
 			}
 			packagetest.Check(t, p, []packagetest.Case{
 				{Tool: ToolName, Arguments: with(map[string]any{"full": true}, tc.term), Check: func(t testing.TB, res *mcp.CallToolResult) {
-					_, got := payloadOf[rows[result]](t, res)
+					_, got := payloadOf[answer](t, res)
 					if len(got.Results) != 1 {
 						t.Fatalf("payload = %+v, want one row", got)
 					}
@@ -96,7 +96,7 @@ func TestEngine(t *testing.T) {
 				}},
 				// Three terms, short: the leading candidate, one pointer with its exact link, and a miss, in order.
 				{Tool: ToolName, Arguments: with(nil, tc.term, "JourneyPattern", "Xyzzy "), Check: func(t testing.TB, res *mcp.CallToolResult) {
-					_, got := payloadOf[rows[result]](t, res)
+					_, got := payloadOf[answer](t, res)
 					if len(got.Results) != 3 {
 						t.Fatalf("payload = %+v, want three rows", got)
 					}
@@ -149,11 +149,11 @@ func TestEnginePartnerOracle(t *testing.T) {
 	check := func(want oracleMeaning) func(testing.TB, *mcp.CallToolResult) {
 		return func(t testing.TB, res *mcp.CallToolResult) {
 			t.Helper()
-			_, rows := payloadOf[rows[result]](t, res)
-			if len(rows.Results) != 1 || rows.Results[0].Missing || len(rows.Results[0].Candidates) != 1 {
-				t.Fatalf("payload = %+v, want one row with one candidate", rows)
+			_, got := payloadOf[answer](t, res)
+			if len(got.Results) != 1 || got.Results[0].Missing || len(got.Results[0].Candidates) != 1 {
+				t.Fatalf("payload = %+v, want one row with one candidate", got)
 			}
-			c := rows.Results[0].Candidates[0]
+			c := got.Results[0].Candidates[0]
 			g := oracleMeaning{ConceptID: c.ConceptID, Text: c.Text, PreferredLabel: *c.PreferredLabel, StandardName: c.StandardName,
 				RuleScore: *c.RuleScore, RankMillis: *c.RankMillis, Reasons: c.Reasons, Confidence: c.Confidence}
 			for _, s := range c.Sources {

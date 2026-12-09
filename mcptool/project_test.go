@@ -482,33 +482,28 @@ func TestProjectCounterBoundary(t *testing.T) {
 		}
 		return total
 	}
-	scope := 0
-	for scope < 2_048 && eight(scope+1, 0) <= payloadBytes {
-		scope++
-	}
-	idExtra := 0
-	for eight(scope, idExtra+1) <= payloadBytes {
-		idExtra++
+	// With nonempty ASCII scopes each added byte costs one byte per candidate: measure once, share the room out over
+	// the eight scopes and give the remainder to the first ID.
+	room := payloadBytes - eight(1, 0)
+	scope, idExtra := 1+room/8, room%8
+	if room < 0 || scope > scopeBytes {
+		t.Fatalf("cannot tune the fixture to the boundary: scope %d, room %d", scope, room)
 	}
 	// A counter is at least 23 bytes (`,"candidates_omitted":1`): within that of the budget, the eighth meaning fits
 	// only while its counter is not charged.
 	if n := eight(scope, idExtra); n > payloadBytes || n < payloadBytes-10 {
 		t.Fatalf("fixture: the first eight take %d bytes, want within 10 of the budget %d", n, payloadBytes)
 	}
-	r := result9(scope, idExtra)
-	out, err := project(r)
-	if err != nil {
-		t.Fatal(err)
+	s := &script{edition: runatal.EditionInternal, results: map[string]runatal.Result{"brink": result9(scope, idExtra)}}
+	got, _, err := batch(t, s, input{Terms: []string{"brink"}, Full: true})
+	if err != nil || len(got.Results) != 1 {
+		t.Fatalf("call: %v, %+v", err, got.Results)
 	}
+	out := got.Results[0]
 	if len(out.Candidates) == 0 || len(out.Candidates) >= 8 || out.CandidatesOmitted != 9-len(out.Candidates) {
 		t.Errorf("%d candidates shown, %d omitted, want a shorter prefix and the rest counted", len(out.Candidates), out.CandidatesOmitted)
 	}
-	if n, err := encodedSize(answer{Results: []result{out}}); err != nil || n > payloadBytes {
+	if n, err := encodedSize(got); err != nil || n > payloadBytes {
 		t.Errorf("payload is %d bytes (%v), budget %d", n, err, payloadBytes)
-	}
-	s := &script{edition: runatal.EditionInternal, results: map[string]runatal.Result{"brink": r}}
-	got, _, err := batch(t, s, input{Terms: []string{"brink"}, Full: true})
-	if err != nil || len(got.Results) != 1 || got.Results[0].CandidatesOmitted != out.CandidatesOmitted {
-		t.Errorf("call: %v, %+v", err, got.Results)
 	}
 }

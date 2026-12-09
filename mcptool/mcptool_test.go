@@ -87,11 +87,6 @@ func rute() runatal.Result {
 	}
 }
 
-// rows is the payload of a call: one row per term.
-type rows[R any] struct {
-	Results []R `json:"results"`
-}
-
 // payloadOf decodes a successful call's envelope and returns its event_id and payload.
 func payloadOf[T any](t testing.TB, res *mcp.CallToolResult) (string, T) {
 	t.Helper()
@@ -155,12 +150,12 @@ func TestPackage(t *testing.T) {
 				// A short row: the leading candidate only, by hand from rute().
 				{Tool: ToolName, Arguments: map[string]any{"terms": []string{"rute"}, "sender": "customer-service", "contexts": []string{"mode-bus"}},
 					Check: func(t testing.TB, res *mcp.CallToolResult) {
-						id, got := payloadOf[rows[result]](t, res)
+						id, got := payloadOf[answer](t, res)
 						if id != packagetest.EventID {
 							t.Errorf("event_id = %q", id)
 						}
 						src := source{ID: "src-ordbok", Title: "Enturs ordbok", URI: "https://example.org/ordbok"}
-						want := rows[result]{Results: []result{{
+						want := answer{Results: []result{{
 							NormalizedTerm: "rute", MatchedForm: "rute", Ambiguous: true,
 							Candidates: []meaning{{ConceptID: "line", Text: "Linje (rute)", Definition: "En navngitt rute.",
 								Confidence: confidence{Level: "low", Basis: "ambiguous", RuleMargin: 1}, Sources: []source{src}}},
@@ -174,8 +169,8 @@ func TestPackage(t *testing.T) {
 				// The full row is the full record of ADRs 0004 and 0005.
 				{Tool: ToolName, Arguments: map[string]any{"terms": []string{"rute"}, "full": true, "sender": "customer-service"},
 					Check: func(t testing.TB, res *mcp.CallToolResult) {
-						_, got := payloadOf[rows[result]](t, res)
-						want := rows[result]{Results: []result{{
+						_, got := payloadOf[answer](t, res)
+						want := answer{Results: []result{{
 							NormalizedTerm: "rute", MatchedForm: "rute", Ambiguous: true,
 							Candidates:   []meaning{projectCandidate(rute().Candidates[0]), projectCandidate(rute().Candidates[1])},
 							Alternatives: []meaning{projectAlternative(rute().Alternatives[0])},
@@ -187,14 +182,14 @@ func TestPackage(t *testing.T) {
 					}},
 				{Tool: ToolName, Arguments: map[string]any{"terms": []string{"ukjent"}, "phrase": "hva er ukjent?", "sender": "passenger"},
 					Check: func(t testing.TB, res *mcp.CallToolResult) {
-						_, got := payloadOf[rows[result]](t, res)
+						_, got := payloadOf[answer](t, res)
 						if len(got.Results) != 1 || !got.Results[0].Missing || len(got.Results[0].Candidates) != 0 || len(got.Results[0].Alternatives) != 0 {
 							t.Errorf("payload = %+v, want a miss", got)
 						}
 					}},
 				// One and ten terms give the same shape.
 				{Tool: ToolName, Arguments: map[string]any{"terms": ten}, Check: func(t testing.TB, res *mcp.CallToolResult) {
-					if _, got := payloadOf[rows[result]](t, res); len(got.Results) != 10 {
+					if _, got := payloadOf[answer](t, res); len(got.Results) != 10 {
 						t.Errorf("got %d rows, want 10", len(got.Results))
 					}
 				}},
@@ -269,7 +264,7 @@ func TestQueryForwarding(t *testing.T) {
 				{Tool: ToolName, Arguments: map[string]any{"terms": []string{"Xyzzy"}, "phrase": "et xyzzy i teksten", "sender": "passenger",
 					"recipient": "developer", "contexts": []string{"mode-rail", "format-netex", "mode-rail"}},
 					Check: func(t testing.TB, res *mcp.CallToolResult) {
-						if _, got := payloadOf[rows[result]](t, res); len(got.Results) != 1 || !got.Results[0].Missing {
+						if _, got := payloadOf[answer](t, res); len(got.Results) != 1 || !got.Results[0].Missing {
 							t.Errorf("payload = %+v, want a miss", got)
 						}
 					}},
@@ -647,8 +642,12 @@ func checkPublishedSchema(t *testing.T, d mcp.Tool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if raw, _ := json.Marshal(zero); !strings.Contains(string(raw), `"preferred_label":""`) || !strings.Contains(string(raw), `"rule_score":0`) {
-		t.Fatalf("a full row at its zero values drops a required member: %s", raw)
+	raw, _ = json.Marshal(zero)
+	for _, member := range []string{`"preferred_label":""`, `"rule_score":0`, `"observed":0`, `"editorial":0`, `"rank_millis":0`,
+		`"reasons":[]`, `"labels":[]`, `"related":[]`, `"detail_sources":[]`} {
+		if !strings.Contains(string(raw), member) {
+			t.Errorf("a full row at its zero values lacks %s: %s", member, raw)
+		}
 	}
 	for name, row := range map[string]result{"short": projectShort(rute()), "full": zero} {
 		if err := valid(answer{Results: []result{row}}); err != nil {
