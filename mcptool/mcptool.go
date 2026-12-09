@@ -80,10 +80,10 @@ type Lookuper interface {
 
 // Options configures Package. The zero value is valid.
 type Options struct {
-	// OnMiss receives the record of every lookup that finds no meaning, built with runatal.NewMiss
-	// (doc/contract.adoc, "Missing words"). The host writes it as one runatal_miss log event and may add its own
-	// service name and, on a partner host, the partner organisation, which it can take from ctx. The record never
-	// holds the phrase. OnMiss runs synchronously on the call's goroutine before the result is returned, so it must
+	// OnMiss receives the record of every lookup where neither the dictionary nor the standard pointer lookup
+	// found a match, built with runatal.NewMiss (doc/contract.adoc, "Missing words"). The host writes it as one
+	// runatal_miss log event and may add its own service name and, on a partner host, the partner organisation,
+	// which it can take from ctx. The record never holds the phrase. OnMiss runs synchronously on the call's goroutine before the result is returned, so it must
 	// not block; a panic fails the call with the fallback text. Nil drops misses.
 	OnMiss func(ctx context.Context, m runatal.Miss)
 	// SaveSuggestion, when set, adds the write tool add_word_suggestion, and the store must then implement

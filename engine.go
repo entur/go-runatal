@@ -147,8 +147,8 @@ type Result struct {
 	// NormalizedTerm is the term in lookup key form (NFC, case-folded, whitespace collapsed). Hosts use it to
 	// group misses: «Ruta» and « ruta » give the same key.
 	NormalizedTerm string `json:"normalizedTerm"`
-	// Missing is true when no form of the term is in the loaded vocabulary and the term names no documented
-	// standard class: the term is a candidate for the dictionary. Hosts record it with NewMiss.
+	// Missing is true when neither the dictionary lookup nor the standard pointer lookup found a match: the term is
+	// a candidate for the dictionary. Hosts record it with NewMiss.
 	Missing      bool        `json:"missing"`
 	MatchedForm  string      `json:"matchedForm"`
 	Ambiguous    bool        `json:"ambiguous"`

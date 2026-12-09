@@ -117,11 +117,8 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 		}
 		res.MatchedForm = p.normalized
 		res.StandardPointers = make([]StandardPointer, len(ps))
-		u := newSourceUnion(len(e.sources))
 		for i := range ps {
-			var d deps
-			d.add(ps[i].sources)
-			res.StandardPointers[i] = StandardPointer{Standard: ps[i].ref, Sources: e.sourcesWith(u, &d)}
+			res.StandardPointers[i] = StandardPointer{Standard: ps[i].ref, Sources: e.sourcesAt(ps[i].sources)}
 		}
 		return res, nil
 	}
@@ -435,12 +432,17 @@ func (u *sourceUnion) reset() {
 
 // sourcesWith returns the distinct catalog sources of d as fresh copies, ordered by ID, using u as scratch.
 func (e *Engine) sourcesWith(u *sourceUnion, d *deps) []Source {
-	idx := u.collect(d)
+	out := e.sourcesAt(u.collect(d))
+	u.reset()
+	return out
+}
+
+// sourcesAt returns the catalog sources at the distinct indexes idx as fresh copies, ordered by ID.
+func (e *Engine) sourcesAt(idx []int) []Source {
 	out := make([]Source, len(idx))
 	for j, i := range idx {
 		out[j] = e.sources[i]
 	}
-	u.reset()
 	slices.SortFunc(out, func(a, b Source) int { return cmp.Compare(a.ID, b.ID) })
 	return out
 }

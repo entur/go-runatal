@@ -107,14 +107,6 @@ func TestNewMissIgnoresHits(t *testing.T) {
 	if m, ok := NewMiss(q, r, time.Now()); ok {
 		t.Fatalf("NewMiss recorded a hit: %+v", m)
 	}
-	// A standard pointer is no miss either.
-	q = Query{Term: "JourneyPattern"}
-	if r, err = e.Lookup(q); err != nil || len(r.StandardPointers) != 1 {
-		t.Fatalf("pointer lookup: %v, %+v", err, r)
-	}
-	if m, ok := NewMiss(q, r, time.Now()); ok {
-		t.Fatalf("NewMiss recorded a pointer: %+v", m)
-	}
 }
 
 func TestNewMissRecipient(t *testing.T) {

@@ -20,9 +20,9 @@ anchoring it.
 == Decision
 
 * *Schema 1.1* adds one optional member, `standards[].documentation`: an absolute URL with scheme `https`, a nonempty
-  host and no userinfo; ASCII only, without whitespace, control characters or backslashes; with valid percent escapes;
-  at most 1,024 bytes JSON-encoded without the quotes, the measure of the MCP projection, so a valid link is always
-  shown unchanged. It is served exactly as written, never re-serialised. It is standard content, covered by the
+  host and no userinfo; only ASCII letters, digits, `-._~!$&'()*+,;=:/?#[]@` and valid percent escapes, with at most
+  one `#`; at most 1,024 bytes JSON-encoded without the quotes, the measure of the MCP projection, so a valid link is
+  always shown unchanged. It is served exactly as written, never re-serialised. It is standard content, covered by the
   bundle's own `sourceIDs`. A violation rejects the snapshot with a field path and a fixed reason, never the link. A
   reader applies these field rules only when the payload's `schemaMinor` is 1 or higher, where absent or `null` means
   unset; in a 1.0 payload the member is an unknown member (A.1). The major stays 1 and no capability is required.
@@ -34,7 +34,9 @@ anchoring it.
   snapshot anchors it with `exact` or `close`. The publisher opts a class in by giving its bundle a link.
 ** The dictionary lookup runs first and is unchanged. Only when no whole-term lemma form has entries does the engine
    compare the normalised whole term with the normalised `name` of the eligible bundles: exact equality, no lemma
-   forms, no `english`, no phrase, perspectives or contexts.
+   forms, no `english`, no phrase, perspectives or contexts. The pointer index contributes no dictionary entries or
+   vocabulary. Strongly anchored bundles are excluded from pointer results, including when dictionary tokenisation
+   yields no hit.
 ** A hit returns `standardPointers`: `{standard, sources}` per bundle, ordered by `scheme` and then `iri` in byte
    order, with the bundle's sources ordered by ID. `matchedForm` equals `normalizedTerm`; `missing` and `ambiguous`
    are false; `candidates` and `alternatives` are empty. `NewMiss` returns false, so the host records no miss.
@@ -57,7 +59,7 @@ anchoring it.
   punctuation is tokenised by the dictionary lookup and compared whole by the pointer lookup, so a class that has a
   concept could answer as a pointer.
 * *Lemma forms and English names for pointers.* A class name is an identifier; inflecting it invites false hits.
-  Pointer names stay out of the dictionary vocabulary, so cues and scoring are untouched.
+  The pointer index contributes no dictionary entries or vocabulary, so cues and scoring are untouched.
 * *A new collection for class names.* `standards[]` already is that collection.
 
 == Consequences

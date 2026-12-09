@@ -100,12 +100,12 @@ The term is expanded into whole-term lemma forms in order ("Text handling"). The
 *Standard pointers.* Only when no form has entries, the engine compares the term's normalised whole form
 (`normalizedTerm`) with the normalised `name` of every *eligible* standard bundle: one with a `name` and a
 `documentation` link (A.3) that no concept in the snapshot anchors with `exact` or `close`. The comparison is exact
-equality: no lemma forms, no `english`, and the phrase, perspectives and contexts take no part. Pointer names are not
-in the dictionary vocabulary, so they change no cue or score. A hit gives `standardPointers`, one per eligible bundle
-with that name, ordered by `scheme` and then `iri` in byte order. `matchedForm` is then `normalizedTerm`, `ambiguous`
-is false, and `candidates` and `alternatives` are empty. A bundle that a concept anchors strongly is never a pointer:
-its class answers through the dictionary, even when a punctuated name such as `Frame-Link` is tokenised there and
-does not match.
+equality: no lemma forms, no `english`, and the phrase, perspectives and contexts take no part. The pointer index
+contributes no dictionary entries or vocabulary. A hit gives `standardPointers`, one per eligible bundle with that
+name, ordered by `scheme` and then `iri` in byte order. `matchedForm` is then `normalizedTerm`, `ambiguous` is false,
+and `candidates` and `alternatives` are empty. Strongly anchored bundles are excluded from pointer results, including
+when dictionary tokenisation yields no hit (a punctuated name such as `Frame-Link` is tokenised by the dictionary
+lookup).
 
 *Miss.* When neither the dictionary lookup nor the pointer lookup finds anything, the result has `missing: true`, an
 empty `matchedForm`, empty `candidates` and `alternatives`, no `standardPointers` and `ambiguous: false`.
@@ -1027,8 +1027,8 @@ A standard pointer has `standard`, and `sources` and `sources_omitted` as a mean
   and the omitted counters.
 * Lists keep their order. `reasons` stop at 8 and `sources` at 5 per meaning or pointer. `candidates`, then
   `alternatives`, stop at 8 each, or at the first meaning whose encoding (plus a separating comma) would take the
-  payload past its budget. `standard_pointers` then stop at the first pointer that would; the first pointer also
-  counts the member name, its brackets and its comma. The counters say how many were left out.
+  payload past its budget. `standard_pointers` then stop at 8, or at the first pointer that would; the first pointer
+  also counts the member name, its brackets and its comma. The counters say how many were left out.
 * One meaning or one pointer at its field caps is far below the budget, so the best candidate and the first pointer
   are always shown.
 
@@ -1232,9 +1232,11 @@ are fact IDs. All are unique. The optional description and its `sourceIDs` are a
 * `standard` (required display text, for example `NeTEx`);
 * optional `name` and `english` (term text) and `definition` (note text);
 * optional `documentation` (schema 1.1): a link to the class's documentation. It is an absolute URL with scheme
-  `https` and a nonempty host, without userinfo; ASCII only, without whitespace, control characters or backslashes;
-  every `%` starts a valid percent escape (two hex digits); at most 1,024 bytes JSON-encoded as `encoding/json` writes
-  it, quotes excluded (`"` counts 2 bytes and `<`, `>`, `&` 6 each). Absent or `null` means unset. It is standard
+  `https` and a nonempty host, without userinfo. It holds only the characters RFC 3986 allows unescaped (ASCII
+  letters and digits, `-` `.` `_` `~`, `!` `$` `&` `'` `(` `)` `*` `+` `,` `;` `=`, and `:` `/` `?` `#` `[` `]` `@`)
+  and percent escapes of `%` and two hex digits, with at most one `#`; anything else, such as whitespace, `<`, `>`,
+  `"` or `\`, must be percent-escaped. It is at most 1,024 bytes JSON-encoded as `encoding/json` writes it, quotes
+  excluded (`&` counts 6 bytes). Absent or `null` means unset. It is standard
   content, covered by the bundle's `sourceIDs`, and is served exactly as written. In a 1.0 payload the member is
   unknown and is not checked or used;
 * `sourceIDs` (required; never inherited).

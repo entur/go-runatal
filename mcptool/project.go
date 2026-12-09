@@ -29,6 +29,7 @@ const (
 	maxAlternatives = 8
 	maxSources      = 5
 	maxReasons      = 8
+	maxPointers     = 8 // the engine's limit per name
 )
 
 // Field caps, in JSON-encoded bytes as retrieved measures them.
@@ -149,7 +150,7 @@ func project(r runatal.Result) (result, error) {
 	if len(r.StandardPointers) > 0 {
 		// The member name, its quotes, the colon, the brackets and the separating comma: `,"standard_pointers":[]`.
 		used += len(`,"standard_pointers":[]`)
-		if out.StandardPointers, _, err = fit(r.StandardPointers, len(r.StandardPointers), used, projectPointer); err != nil {
+		if out.StandardPointers, _, err = fit(r.StandardPointers, maxPointers, used, projectPointer); err != nil {
 			return result{}, err
 		}
 	}

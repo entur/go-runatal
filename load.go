@@ -797,33 +797,36 @@ func (b *builder) standardPointers(w *wirePayload) error {
 // Documentation link errors. Like every payload error, they name no value.
 var (
 	errNotString    = errors.New("must be a string")
-	errNotLinkText  = errors.New("must be ASCII without whitespace, control characters or backslashes")
+	errNotLinkText  = errors.New("must hold only characters a URI allows unescaped, and at most one #")
 	errBadEscape    = errors.New("has an invalid percent escape")
 	errNotHTTPSLink = errors.New("must be an absolute https URL with a host and no userinfo")
 )
 
+// uriPunctuation is the punctuation RFC 3986 allows unescaped in a URI: unreserved, sub-delims and gen-delims.
+const uriPunctuation = "-._~!$&'()*+,;=:/?#[]@"
+
 // documentation validates a standard's documentation link (schema 1.1) and returns it exactly as written: an
-// absolute https URL with a nonempty host and no userinfo, of printable ASCII without spaces or backslashes, with
-// valid percent escapes, and at most maxDocumentationBytes as encoding/json writes it without the quotes, the
-// measure of the MCP projection.
+// absolute https URL with a nonempty host and no userinfo, of ASCII letters, digits, uriPunctuation and valid
+// percent escapes, with at most one #, and at most maxDocumentationBytes as encoding/json writes it without the
+// quotes (& is 6 bytes there), the measure of the MCP projection.
 func documentation(raw jsontext.Value) (string, error) {
 	var s string
 	if raw.Kind() != '"' || json.Unmarshal(raw, &s) != nil {
 		return "", errNotString
 	}
-	n := 0
+	n := len(s) + strings.Count(s, "&")*(len(`\u0026`)-1) // encoding/json writes & as \u0026
+	if strings.Count(s, "#") > 1 {
+		return "", errNotLinkText
+	}
 	for i := range len(s) {
 		switch c := s[i]; {
-		case c <= ' ' || c > '~' || c == '\\':
-			return "", errNotLinkText
-		case c == '%' && (i+2 >= len(s) || !isHex(s[i+1]) || !isHex(s[i+2])):
-			return "", errBadEscape
-		case c == '"':
-			n += 2
-		case c == '<' || c == '>' || c == '&':
-			n += 6
+		case c == '%':
+			if i+2 >= len(s) || !isHex(s[i+1]) || !isHex(s[i+2]) {
+				return "", errBadEscape
+			}
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', strings.IndexByte(uriPunctuation, c) >= 0:
 		default:
-			n++
+			return "", errNotLinkText
 		}
 	}
 	if n > maxDocumentationBytes {
