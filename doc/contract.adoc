@@ -1402,8 +1402,8 @@ the whole snapshot.
 ** for a same-domain cue, the phrase-lemma entries in that scheme and their concepts.
 * Go `sources` retains the existing A.4 union. `detailSources` contains the distinct additional dependencies in
   source-ID order. The union covers every displayed Go fact. MCP caps the two source lists independently and reports
-  their omissions. A result's `sources` and `detailSources` are copied per meaning, so a lookup's memory is bounded by
-  the matched meanings times the catalog sources, as before. The additional dependencies are:
+  their omissions. A result's `sources` and `detailSources` are copied per meaning: the two source lists of a meaning
+  together hold at most one record per catalog source, copied per matched meaning, as before. The additional dependencies are:
 ** each listed label row's effective set: the label's, or for a derived entry its anchor association and standard
    content;
 ** the example a row shows;

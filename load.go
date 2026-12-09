@@ -544,7 +544,7 @@ func (b *builder) label(l *wireLabel, ci int, conceptSources []int) (labelFacts,
 	}
 	var abbreviationOf string
 	if b.e.meta.SchemaMinor >= 2 && len(l.AbbreviationOf) > 0 && l.AbbreviationOf.Kind() != 'n' {
-		if l.AbbreviationOf.Kind() != '"' || json.Unmarshal(l.AbbreviationOf, &abbreviationOf) != nil {
+		if json.Unmarshal(l.AbbreviationOf, &abbreviationOf) != nil {
 			return labelFacts{}, at(errNotString, "abbreviationOf")
 		}
 		if _, _, err := termLimits().prepare(abbreviationOf); err != nil {

@@ -439,7 +439,7 @@ func overlaps(a, b []int) bool {
 	return false
 }
 
-// deps collects the shared source sets a candidate depends on. The engine stores no unions; sourcesOf builds one
+// deps collects the shared source sets a candidate depends on. The engine stores no unions; a lookup builds one
 // per candidate, so retained provenance stays bounded by the payload. A set added twice (interned sets are shared)
 // is kept once.
 type deps struct {
@@ -501,13 +501,6 @@ func (u *sourceUnion) reset() {
 	u.idx = u.idx[:0]
 }
 
-// sourcesWith returns the distinct catalog sources of d as fresh copies, ordered by ID, using u as scratch.
-func (e *Engine) sourcesWith(u *sourceUnion, d *deps) []Source {
-	out := e.sourcesAt(u.collect(d))
-	u.reset()
-	return out
-}
-
 // sourcesAt returns the catalog sources at the distinct indexes idx as fresh copies, ordered by ID.
 func (e *Engine) sourcesAt(idx []int) []Source {
 	out := make([]Source, len(idx))
@@ -517,9 +510,6 @@ func (e *Engine) sourcesAt(idx []int) []Source {
 	slices.SortFunc(out, func(a, b Source) int { return cmp.Compare(a.ID, b.ID) })
 	return out
 }
-
-// sourcesOf is sourcesWith with fresh scratch.
-func (e *Engine) sourcesOf(d *deps) []Source { return e.sourcesWith(newSourceUnion(len(e.sources)), d) }
 
 // lookupScratch is the per-lookup state shared by its candidates: the union scratch and the same-domain cue
 // evidence, unioned at most once per scheme.
