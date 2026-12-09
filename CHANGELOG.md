@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.4.0](https://github.com/entur/go-runatal/compare/v0.3.0...v0.4.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* the tool input property term is replaced by terms, an array of 1 to 10 strings, and term is refused. The payload is {"results": [...]} instead of one record: read untrusted_data.results[0], and set full: true to get the full meaning fields (preferred_label, scores, reasons, labels, related, detail_sources, alternatives) that the old payload held. A client that sends term gets the invalid-input text, which names terms.
+
+### Features
+
+* look up several words per call and answer short by default ([#19](https://github.com/entur/go-runatal/issues/19)) ([a085a1d](https://github.com/entur/go-runatal/commit/a085a1d9f2c690927df61515e3900fce90ef205f))
+* point to standard documentation for classes the dictionary leaves out ([#17](https://github.com/entur/go-runatal/issues/17)) ([0737ae0](https://github.com/entur/go-runatal/commit/0737ae0c012f1c994b44c0fe83a6189f63215f92))
+* show every written form and the related concepts of a meaning ([#18](https://github.com/entur/go-runatal/issues/18)) ([8c0776c](https://github.com/entur/go-runatal/commit/8c0776c1a1a8b1aacd7eebc40ace44e2178f2a98))
+
 ## [0.3.0](https://github.com/entur/go-runatal/compare/v0.2.0...v0.3.0) (2026-12-03)
 
 
