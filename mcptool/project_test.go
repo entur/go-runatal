@@ -286,6 +286,14 @@ func TestProjectBudget(t *testing.T) {
 		l.Example != "" || l.PerspectivesOmitted != 100 || l.ContextsOmitted != 100 {
 		t.Errorf("alternative row %+v", l)
 	}
+	// An alternative whose winner is a hidden entry under prototype-v2 has no matched row: its first row is another
+	// form, which is not shown, and every row is counted as omitted. A candidate lists its rows as they are.
+	unmatched := r.Alternatives[0]
+	unmatched.Labels = slices.Clone(unmatched.Labels)
+	unmatched.Labels[0].Matched = false
+	if n := projectAlternative(unmatched); len(n.Labels) != 0 || n.LabelsOmitted != 64 {
+		t.Errorf("alternative without a matched row: labels %+v (+%d), want none and 64 omitted", n.Labels, n.LabelsOmitted)
+	}
 	// Only the first 8 perspective and 4 context IDs are candidates for display. One of them that cannot be shown
 	// exactly within 64 bytes is left out and counted, and a later ID does not take its place.
 	inexact := strings.Repeat("p", 63) + "<"

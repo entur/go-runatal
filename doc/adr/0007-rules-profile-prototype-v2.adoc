@@ -52,9 +52,11 @@ are unchanged.
   entry's scoring reasons include `context-mismatch`, regardless of the total score, and `medium` otherwise.
 . *A hidden form is not shown.* A hidden label is a search aid (a misspelling, a foreign or internal spelling) and
   keeps matching. Its form is not shown:
-** Rendering never uses a hidden matched form as the gloss. In the preferred-term branch the gloss is the given form
-   only when the entry is not hidden and it is not the same word as the head. In the standard-term branch a hidden given
-   form is skipped and the next choice applies. The translation rule applies as before.
+** Rendering never uses a hidden matched entry as the gloss. The hidden *entry* is not shown, not its spelling: a form
+   published independently with the same spelling (the concept's own preferred label, a standard name, a translation or
+   another visible label) is still shown. In the preferred-term branch the gloss is the given form only when the entry
+   is not hidden and it is not the same word as the head. In the standard-term branch a hidden given form is skipped
+   and the next choice applies. The translation rule applies as before.
 ** `labels` never lists a hidden entry, also when it is the selected one, so a meaning matched through a hidden form
    has no `matched` row. `matchedForm`, the `hidden` status reason and `sources` are unchanged.
 ** A hidden label that a curator marked `preferred` for the recipient stays eligible as the preferred form

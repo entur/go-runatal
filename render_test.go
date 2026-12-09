@@ -342,61 +342,85 @@ func TestRelated(t *testing.T) {
 }
 
 // TestHiddenFormNotShown covers doc/contract.adoc, "Rendering" and "Result": a hidden label keeps matching under both
-// rules profiles, but prototype-v2 never shows its form as the gloss or as a label row. Expectations are derived by
-// hand from the payload below. quay (testPayload) has the preferred label plattform, the standard name Quay and the
-// labels spor (preferred for the passenger in mode-rail), stopp and the hidden misspelling plattfrom. The passenger is
-// addressed with the preferred form plattform (no mode-rail context), the developer with the standard name Quay.
+// rules profiles, but prototype-v2 never shows the hidden entry as the gloss or as a label row. Expectations are
+// derived by hand from the payload below. quay (testPayload) has the preferred label plattform, the standard name
+// Quay and the labels spor (preferred for the passenger in mode-rail), stopp and the hidden misspelling plattfrom,
+// which has a source of its own. halt is a standardTerm concept: its head is the standard name Halt, which is also
+// its preferred form, and its preferred Bokmål label holdeplass is the translation.
 func TestHiddenFormNotShown(t *testing.T) {
 	payload := func(rules string, extra ...any) obj {
 		p := withRules(testPayload(), rules)
+		p["sources"] = append(p["sources"].(arr), obj{"id": "src-hidden", "title": "Source H", "audience": "internal", "classification": "internal"})
 		quay := conceptAt(p, 0)
 		quay["labels"] = append(quay["labels"].(arr), extra...)
+		p["standards"] = append(p["standards"].(arr), obj{"id": "std-halt", "iri": "https://netex-cen.eu/ontology#Halt",
+			"standard": "NeTEx", "name": "Halt", "english": "halt", "sourceIDs": arr{"src-a"}})
+		halt := conceptWith("halt", "holdeplass", obj{"id": "halt-holdplass", "form": "holdplass", "language": "nb", "kind": "hidden"})
+		halt["renderingMode"] = "standardTerm"
+		halt["anchors"] = arr{obj{"standardID": "std-halt", "kind": "exact"}}
+		p["concepts"] = append(concepts(p), halt)
 		return p
 	}
-	misspelling := obj{"id": "quay-plattfrom", "form": "plattfrom", "language": "nb", "kind": "hidden"}
+	misspelling := obj{"id": "quay-plattfrom", "form": "plattfrom", "language": "nb", "kind": "hidden", "sourceIDs": arr{"src-hidden"}}
+	e1 := mustLoad(t, payload("prototype-v1", misspelling))
+	e2 := mustLoad(t, payload("prototype-v2", misspelling))
+	cases := []struct {
+		q, sender, concept string
+		v1, v2             string
+	}{
+		// Preferred-term branch: the head is plattform; v1 glosses the hidden form, v2 does not.
+		{"plattfrom", "passenger", "quay", "Plattform (plattfrom)", "Plattform"},
+		// Standard-term branch: the head is Quay. v1 glosses the hidden form; v2 skips it, and the next choice is the
+		// preferred form plattform, which is also the translation.
+		{"plattfrom", "developer", "quay", "Quay (plattfrom)", "Quay (plattform)"},
+		// The preferred form is the head, so v2 has no gloss and the translation fills it.
+		{"holdplass", "developer", "halt", "Halt (holdplass)", "Halt (holdeplass)"},
+	}
+	for _, tc := range cases {
+		q := Query{Term: tc.q, Sender: tc.sender}
+		c1, c2 := candidateFor(t, e1, q, tc.concept), candidateFor(t, e2, q, tc.concept)
+		if c1.Text != tc.v1 || c2.Text != tc.v2 {
+			t.Errorf("%+v: text v1 %q, v2 %q; want %q, %q", q, c1.Text, c2.Text, tc.v1, tc.v2)
+		}
+		// The match is still reported: the status reason is hidden and the matched entry's own source is kept.
+		if !slices.Contains(c2.Reasons, Reason{Code: ReasonStatus, Value: "hidden", Points: 2}) {
+			t.Errorf("%+v: reasons %+v", q, c2.Reasons)
+		}
+		if res, err := e2.Lookup(q); err != nil || res.MatchedForm != tc.q {
+			t.Errorf("%+v: matched form %q (%v)", q, res.MatchedForm, err)
+		}
+		if tc.concept == "quay" && (!slices.Contains(sourceIDs(c1), "src-hidden") || !slices.Equal(sourceIDs(c1), sourceIDs(c2))) {
+			t.Errorf("%+v: sources v1 %v, v2 %v; want the same, with src-hidden", q, sourceIDs(c1), sourceIDs(c2))
+		}
+	}
+
+	// Label rows: v1 lists the hidden matched entry first, v2 lists no hidden entry, so it has no matched row.
 	spor := Label{Form: "spor", Language: "nb", Status: "preferred", Perspectives: []string{"passenger"},
 		Contexts: []string{"mode-rail"}, Example: "toget går fra spor 3"}
-	others := []Label{
+	v2Rows := []Label{
 		{Form: "plattform", Language: "nb", Status: "primary"},
 		spor,
 		{Form: "stopp", Language: "nb", Status: "admitted"},
 		{Form: "Quay", Status: "standard", Type: LabelStandardName, Perspectives: []string{"developer"}},
 	}
-	cases := []struct {
-		sender         string
-		v1, v2         string
-		v1Rows, v2Rows []Label
-	}{
-		// Preferred-term branch: the head is plattform; v1 glosses the hidden form, v2 does not.
-		{"passenger", "Plattform (plattfrom)", "Plattform",
-			slices.Concat([]Label{{Matched: true, Form: "plattfrom", Language: "nb", Status: "hidden"}}, others), others},
-		// Standard-term branch: the head is Quay. v1 glosses the hidden form; v2 skips it, and the next choice is the
-		// preferred form plattform, which is also the translation.
-		{"developer", "Quay (plattfrom)", "Quay (plattform)",
-			slices.Concat([]Label{{Matched: true, Form: "plattfrom", Language: "nb", Status: "hidden"}}, others), others},
+	v1Rows := slices.Concat([]Label{{Matched: true, Form: "plattfrom", Language: "nb", Status: "hidden"}}, v2Rows)
+	q := Query{Term: "plattfrom", Sender: "passenger"}
+	if got := candidateFor(t, e1, q, "quay").Labels; !reflect.DeepEqual(got, v1Rows) {
+		t.Errorf("v1 labels\n got %+v\nwant %+v", got, v1Rows)
 	}
-	for _, tc := range cases {
-		q := Query{Term: "plattfrom", Sender: tc.sender}
-		c1 := candidateFor(t, mustLoad(t, payload("prototype-v1", misspelling)), q, "quay")
-		e2 := mustLoad(t, payload("prototype-v2", misspelling))
-		c2 := candidateFor(t, e2, q, "quay")
-		if c1.Text != tc.v1 || c2.Text != tc.v2 {
-			t.Errorf("%s: text v1 %q, v2 %q; want %q, %q", tc.sender, c1.Text, c2.Text, tc.v1, tc.v2)
-		}
-		if c1.PreferredLabel != "plattform" || c2.PreferredLabel != "plattform" {
-			t.Errorf("%s: preferred label v1 %q, v2 %q", tc.sender, c1.PreferredLabel, c2.PreferredLabel)
-		}
-		if !reflect.DeepEqual(c1.Labels, tc.v1Rows) || !reflect.DeepEqual(c2.Labels, tc.v2Rows) {
-			t.Errorf("%s: labels\n v1 %+v\n v2 %+v\nwant\n v1 %+v\n v2 %+v", tc.sender, c1.Labels, c2.Labels, tc.v1Rows, tc.v2Rows)
-		}
-		// The match is still reported: the status reason is hidden, and the sources are the profile-independent ones.
-		if !slices.Contains(c2.Reasons, Reason{Code: ReasonStatus, Value: "hidden", Points: 2}) ||
-			!reflect.DeepEqual(c1.Sources, c2.Sources) {
-			t.Errorf("%s: reasons %+v, sources v1 %+v v2 %+v", tc.sender, c2.Reasons, c1.Sources, c2.Sources)
-		}
-		if res, err := e2.Lookup(q); err != nil || res.MatchedForm != "plattfrom" {
-			t.Errorf("%s: matched form %q (%v)", tc.sender, res.MatchedForm, err)
-		}
+	if got := candidateFor(t, e2, q, "quay").Labels; !reflect.DeepEqual(got, v2Rows) {
+		t.Errorf("v2 labels\n got %+v\nwant %+v", got, v2Rows)
+	}
+
+	// The hidden entry is not shown, not its spelling: a form published independently with the same spelling is. A
+	// hidden plattform in mode-rail scores 2 + 2 (context match) against the preferred label's 3, so it wins; the
+	// preferred label plattform is still the head and its row is still listed, but unmatched.
+	same := obj{"id": "quay-plattform-hidden", "form": "plattform", "language": "nb", "kind": "hidden", "contexts": arr{"mode-rail"}}
+	e := mustLoad(t, payload("prototype-v2", same))
+	c := candidateFor(t, e, Query{Term: "plattform", Contexts: []string{"mode-rail"}}, "quay")
+	if !slices.Contains(c.Reasons, Reason{Code: ReasonStatus, Value: "hidden", Points: 2}) || c.Text != "Plattform" ||
+		!reflect.DeepEqual(c.Labels, v2Rows) {
+		t.Errorf("same spelling: text %q, reasons %+v, labels %+v", c.Text, c.Reasons, c.Labels)
 	}
 
 	// A hidden label that a curator marked preferred for the passenger is still the preferred form, and a visible

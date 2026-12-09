@@ -192,8 +192,9 @@ independent of `rulesVersion`; only `preferred`, `admitted` and `deprecated` are
 | `admitted` | An ordinary alternative.
 | `standard` | A name derived from a standard the concept is anchored to (A.5).
 | `deprecated` | A form no longer recommended. Use the meaning's `preferredLabel` instead.
-| `hidden` | A search aid that matches but is not shown (`prototype-v2`; `prototype-v1` shows a hidden matched form as the
-gloss and as the matched row).
+| `hidden` | A search aid for the same meaning: it matches. Under `prototype-v2` it is not shown. Under `prototype-v1` a
+matched hidden entry is the matched row, and the given form is the gloss when the entry is hidden or is another word
+than the head, and only when it differs from the head.
 |===
 
 The `value` of a `status` reason is the status scored for this query, which can differ from the stored one; the
@@ -282,7 +283,9 @@ best entry's contexts.
    or the given form is not the same word as the head. Under `prototype-v2` the gloss is the given form when the
    entry is not hidden and the given form is not the same word as the head.
 +
-Under `prototype-v2` a hidden form that matched is a search aid and is not shown. A hidden label that a curator marked
+Under `prototype-v2` the hidden *entry* is a search aid and is not shown: it is never the gloss. A form published
+independently with the same spelling (the concept's own preferred label, a standard name, a translation or another
+visible label) is still shown. A hidden label that a curator marked
 `preferred` for the recipient stays eligible as the preferred form: that is a chosen display form, not a matched
 search aid.
 . *Translation.* When the head is exactly the standard name and the concept's `nb` preferred label has another
@@ -322,7 +325,8 @@ language), `ruleScore`, `observed`, `editorial`, `rankMillis`, `reasons` (`code`
 for this meaning by A.5 comes first and is the only row with `matched: true`. List the remaining visible lookup entries
 in A.5 order. Under `prototype-v1` a hidden winner carries only the marker, form, optional language and stored
 status, and a hidden entry that is not the winner is not listed. Under `prototype-v2` no hidden entry is listed, also
-when it is the winner: a meaning matched through a hidden form has no `matched` row, while `matchedForm` and the
+when it is the winner (a row published independently with the same spelling still is), so a meaning matched through a
+hidden form has no `matched` row, while `matchedForm` and the
 `hidden` status reason still show the match, and its sources stay in `sources`. Other rows use the entry's stored
 status, usage IDs and one example when available. The matched visible row uses its cue-winning example when one
 contributed to scoring. Otherwise use the first example.
@@ -1217,10 +1221,11 @@ A meaning:
 |===
 
 A candidate projects up to six label rows and six relations. An alternative shows only the marker, form, language,
-status, type and expansion of its matched row, where present. Its relation list is empty. Count omitted labels,
-relations, detail sources, perspectives and contexts as the eligible list length minus the emitted length: the length
-of the Go list, so an alternative counts every row but its first, every relation, and every perspective and context
-of its row. Both kinds of meaning project `detail_sources` alike.
+status, type and expansion of its matched row, where present; its first row is shown only when it is marked
+`matched`, so an alternative whose winner is a hidden entry under `prototype-v2` has `labels: []`. Its relation list
+is empty. Count omitted labels, relations, detail sources, perspectives and contexts as the eligible list length minus
+the emitted length: the length of the Go list, so an alternative counts every row it does not show, every relation,
+and every perspective and context of its row. Both kinds of meaning project `detail_sources` alike.
 
 A label row (`labels[]`):
 
@@ -1295,6 +1300,7 @@ rich sources: 14 + 26,121 | 26,135
 +
 The full payload can reach 48,640 with further fitted items. The wrapper is part of the budget a full row fills: a full
 row's first candidate or first pointer is always shown.
+* The fit is by encoded bytes, so the wording of a value, a status name included, can move where a full row stops.
 * In the tool, a label row or relation can therefore be shown while its source is only counted in
   `detail_sources_omitted` or `sources_omitted`; the Go result always has both lists in full.
 
