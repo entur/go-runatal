@@ -364,37 +364,7 @@ func TestHiddenFormNotShown(t *testing.T) {
 	misspelling := obj{"id": "quay-plattfrom", "form": "plattfrom", "language": "nb", "kind": "hidden", "sourceIDs": arr{"src-hidden"}}
 	e1 := mustLoad(t, payload("prototype-v1", misspelling))
 	e2 := mustLoad(t, payload("prototype-v2", misspelling))
-	cases := []struct {
-		q, sender, concept string
-		v1, v2             string
-	}{
-		// Preferred-term branch: the head is plattform; v1 glosses the hidden form, v2 does not.
-		{"plattfrom", "passenger", "quay", "Plattform (plattfrom)", "Plattform"},
-		// Standard-term branch: the head is Quay. v1 glosses the hidden form; v2 skips it, and the next choice is the
-		// preferred form plattform, which is also the translation.
-		{"plattfrom", "developer", "quay", "Quay (plattfrom)", "Quay (plattform)"},
-		// The preferred form is the head, so v2 has no gloss and the translation fills it.
-		{"holdplass", "developer", "halt", "Halt (holdplass)", "Halt (holdeplass)"},
-	}
-	for _, tc := range cases {
-		q := Query{Term: tc.q, Sender: tc.sender}
-		c1, c2 := candidateFor(t, e1, q, tc.concept), candidateFor(t, e2, q, tc.concept)
-		if c1.Text != tc.v1 || c2.Text != tc.v2 {
-			t.Errorf("%+v: text v1 %q, v2 %q; want %q, %q", q, c1.Text, c2.Text, tc.v1, tc.v2)
-		}
-		// The match is still reported: the status reason is hidden and the matched entry's own source is kept.
-		if !slices.Contains(c2.Reasons, Reason{Code: ReasonStatus, Value: "hidden", Points: 2}) {
-			t.Errorf("%+v: reasons %+v", q, c2.Reasons)
-		}
-		if res, err := e2.Lookup(q); err != nil || res.MatchedForm != tc.q {
-			t.Errorf("%+v: matched form %q (%v)", q, res.MatchedForm, err)
-		}
-		if tc.concept == "quay" && (!slices.Contains(sourceIDs(c1), "src-hidden") || !slices.Equal(sourceIDs(c1), sourceIDs(c2))) {
-			t.Errorf("%+v: sources v1 %v, v2 %v; want the same, with src-hidden", q, sourceIDs(c1), sourceIDs(c2))
-		}
-	}
-
-	// Label rows: v1 lists the hidden matched entry first, v2 lists no hidden entry, so it has no matched row.
+	// Label rows of quay: v1 lists the hidden matched entry first, v2 lists no hidden entry, so it has no matched row.
 	spor := Label{Form: "spor", Language: "nb", Status: "preferred", Perspectives: []string{"passenger"},
 		Contexts: []string{"mode-rail"}, Example: "toget går fra spor 3"}
 	v2Rows := []Label{
@@ -404,12 +374,47 @@ func TestHiddenFormNotShown(t *testing.T) {
 		{Form: "Quay", Status: "standard", Type: LabelStandardName, Perspectives: []string{"developer"}},
 	}
 	v1Rows := slices.Concat([]Label{{Matched: true, Form: "plattfrom", Language: "nb", Status: "hidden"}}, v2Rows)
-	q := Query{Term: "plattfrom", Sender: "passenger"}
-	if got := candidateFor(t, e1, q, "quay").Labels; !reflect.DeepEqual(got, v1Rows) {
-		t.Errorf("v1 labels\n got %+v\nwant %+v", got, v1Rows)
+	cases := []struct {
+		q, sender, concept string
+		v1, v2             string
+		rows               bool // also check quay's label rows
+	}{
+		// Preferred-term branch: the head is plattform; v1 glosses the hidden form, v2 does not.
+		{"plattfrom", "passenger", "quay", "Plattform (plattfrom)", "Plattform", true},
+		// Standard-term branch: the head is Quay. v1 glosses the hidden form; v2 skips it, and the next choice is the
+		// preferred form plattform, which is also the translation.
+		{"plattfrom", "developer", "quay", "Quay (plattfrom)", "Quay (plattform)", false},
+		// The preferred form is the head, so v2 has no gloss and the translation fills it.
+		{"holdplass", "developer", "halt", "Halt (holdplass)", "Halt (holdeplass)", false},
 	}
-	if got := candidateFor(t, e2, q, "quay").Labels; !reflect.DeepEqual(got, v2Rows) {
-		t.Errorf("v2 labels\n got %+v\nwant %+v", got, v2Rows)
+	find := func(res Result, concept string) Candidate {
+		i := slices.IndexFunc(res.Candidates, func(c Candidate) bool { return c.ConceptID == concept })
+		if i < 0 {
+			t.Fatalf("no candidate %q in %+v", concept, res)
+		}
+		return res.Candidates[i]
+	}
+	for _, tc := range cases {
+		q := Query{Term: tc.q, Sender: tc.sender}
+		res1, err1 := e1.Lookup(q)
+		res2, err2 := e2.Lookup(q)
+		if err1 != nil || err2 != nil {
+			t.Fatal(err1, err2)
+		}
+		c1, c2 := find(res1, tc.concept), find(res2, tc.concept)
+		if c1.Text != tc.v1 || c2.Text != tc.v2 {
+			t.Errorf("%+v: text v1 %q, v2 %q; want %q, %q", q, c1.Text, c2.Text, tc.v1, tc.v2)
+		}
+		// The match is still reported: the matched form, the hidden status reason and the matched entry's own source.
+		if res2.MatchedForm != tc.q || !slices.Contains(c2.Reasons, Reason{Code: ReasonStatus, Value: "hidden", Points: 2}) {
+			t.Errorf("%+v: matched form %q, reasons %+v", q, res2.MatchedForm, c2.Reasons)
+		}
+		if tc.concept == "quay" && (!slices.Contains(sourceIDs(c1), "src-hidden") || !slices.Equal(sourceIDs(c1), sourceIDs(c2))) {
+			t.Errorf("%+v: sources v1 %v, v2 %v; want the same, with src-hidden", q, sourceIDs(c1), sourceIDs(c2))
+		}
+		if tc.rows && (!reflect.DeepEqual(c1.Labels, v1Rows) || !reflect.DeepEqual(c2.Labels, v2Rows)) {
+			t.Errorf("%+v: labels\n v1 %+v\n v2 %+v\nwant\n v1 %+v\n v2 %+v", q, c1.Labels, c2.Labels, v1Rows, v2Rows)
+		}
 	}
 
 	// The hidden entry is not shown, not its spelling: a form published independently with the same spelling is. A

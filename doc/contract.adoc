@@ -193,8 +193,7 @@ independent of `rulesVersion`; only `preferred`, `admitted` and `deprecated` are
 | `standard` | A name derived from a standard the concept is anchored to (A.5).
 | `deprecated` | A form no longer recommended. Use the meaning's `preferredLabel` instead.
 | `hidden` | A search aid for the same meaning: it matches. Under `prototype-v2` it is not shown. Under `prototype-v1` a
-matched hidden entry is the matched row, and the given form is the gloss when the entry is hidden or is another word
-than the head, and only when it differs from the head.
+matched hidden entry is the matched row and its given form can be shown as the gloss ("Rendering" says when).
 |===
 
 The `value` of a `status` reason is the status scored for this query, which can differ from the stored one; the
