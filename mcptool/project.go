@@ -124,7 +124,7 @@ type label struct {
 	Matched             bool     `json:"matched,omitempty" jsonschema:"True on the form that matched the term."`
 	Form                string   `json:"form"`
 	Language            string   `json:"language,omitempty" jsonschema:"Language tag, for example nb or en."`
-	Status              string   `json:"status" jsonschema:"The stored status: primary, preferred, admitted, deprecated, hidden (a search aid for the same meaning; snapshots on the newer rules do not show it) or standard."`
+	Status              string   `json:"status" jsonschema:"The stored status: primary, preferred, admitted, deprecated, hidden (a search aid for the same meaning; snapshots on the newer rules do not list it) or standard."`
 	Type                string   `json:"type,omitempty" jsonschema:"standard-name, translation (the English name) or abbreviation. Absent when the guide does not say."`
 	AbbreviationOf      string   `json:"abbreviation_of,omitempty" jsonschema:"What the abbreviation stands for."`
 	Perspectives        []string `json:"perspectives,omitempty" jsonschema:"Perspective IDs of those who use this form."`
