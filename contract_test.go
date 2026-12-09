@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -542,5 +543,60 @@ func TestLoadDocumentation(t *testing.T) {
 		if err != nil || !res.Missing || res.StandardPointers != nil {
 			t.Errorf("1.0 with %v: %v, %+v", link, err, res)
 		}
+	}
+}
+
+// TestLoadAbbreviationOf covers labels[].abbreviationOf (Appendix A.3): a 1.0 or 1.1 payload treats the member as
+// unknown, whatever its kind; at schema 1.2 a term-text string makes the label an abbreviation, null is unset, and
+// a value that is not term text rejects the snapshot at its field path without quoting it.
+func TestLoadAbbreviationOf(t *testing.T) {
+	stopp := func(p obj) obj { return conceptAt(p, 0)["labels"].(arr)[1].(obj) }
+	row := func(t *testing.T, e *Engine) Label {
+		t.Helper()
+		return candidateFor(t, e, Query{Term: "stopp"}, "quay").Labels[0]
+	}
+	for minor := range 2 {
+		p := testPayload()
+		stopp(p)["abbreviationOf"] = obj{}
+		e, err := loadMinor(t, p, minor)
+		if err != nil {
+			t.Fatalf("1.%d: %v", minor, err)
+		}
+		if l := row(t, e); l.Type != "" || l.AbbreviationOf != "" {
+			t.Errorf("1.%d: row %+v", minor, l)
+		}
+	}
+	for value, want := range map[any]Label{
+		"stoppested": {Matched: true, Form: "stopp", Language: "nb", Status: "admitted", Type: LabelAbbreviation, AbbreviationOf: "stoppested"},
+		nil:          {Matched: true, Form: "stopp", Language: "nb", Status: "admitted"},
+	} {
+		p := testPayload()
+		stopp(p)["abbreviationOf"] = value
+		e, err := loadMinor(t, p, 2)
+		if err != nil {
+			t.Fatalf("%v: %v", value, err)
+		}
+		if l := row(t, e); !reflect.DeepEqual(l, want) {
+			t.Errorf("%v: row %+v, want %+v", value, l, want)
+		}
+	}
+	for name, value := range map[string]any{
+		"over 128 runes":  strings.Repeat(canary, 15),
+		"over 16 tokens":  strings.TrimSpace(strings.Repeat(canary+" ", 17)),
+		"blank":           " ",
+		"control":         canary + "\x07",
+		"not a string":    obj{canary: canary},
+		"a number":        7,
+		"an empty string": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := testPayload()
+			stopp(p)["abbreviationOf"] = value
+			_, err := loadMinor(t, p, 2)
+			wantErr(t, err, ErrInvalidSnapshot)
+			if msg := err.Error(); !strings.Contains(msg, "concepts[0].labels[1].abbreviationOf: ") || strings.Contains(msg, canary) {
+				t.Fatalf("error %q: want the field path and no payload value", msg)
+			}
+		})
 	}
 }

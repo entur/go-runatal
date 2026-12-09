@@ -1,0 +1,69 @@
+= 5. Written forms and related concepts in a meaning
+
+== Status
+
+Accepted, 2026-12-09.
+
+== Context
+
+A meaning showed the form that matched and the recipient's preferred form. The snapshot knows more about a concept:
+every written form, who uses each one, in which contexts, with examples, and how the concept relates to others. A
+reader who looked up an abbreviation could not see the forms a passenger or an operator would use, nor that the term
+was an abbreviation. Relations were validated at load and then dropped.
+
+== Decision
+
+* *Labels.* A meaning carries `labels`. The entry that A.5 selects for the meaning comes first and is the only row
+  with `matched: true`; the concept's other lookup entries follow in A.5 order (preferred labels, labels, derived
+  standard names). Hidden labels are search aids and are not listed; a hidden entry that was selected appears as the
+  matched row with only the marker, its form, language and status.
+** A row has `form`, `language`, the stored `status`, `perspectives` and `contexts` (IDs), and one `example`: on the
+   matched row the example that gave the example cue when there is one, otherwise the label's first example.
+** `type` is `standard-name` for a derived name, `translation` for a derived English name (language `en`) and
+   `abbreviation` for a label with `abbreviationOf`. Other curated rows have no type: schema 1 does not say whether
+   an editor meant a synonym or a translation, and the engine does not guess.
+* *Schema 1.2* adds one optional member, `labels[].abbreviationOf`: term text, the written-out form, covered by the
+  label's `sourceIDs`. A reader interprets it only when `schemaMinor` is 2 or higher; before that it is an unknown
+  member (A.1). The major stays 1 and no capability is required.
+* *Related.* A meaning carries `related`: the concept's outgoing `broader` and `related` relations, one hop, in
+  array order, as `{kind, conceptID, term}`. `term` is the target's `nb` preferred label, else its first preferred
+  label, the same for every recipient. Relations inherit no provenance: an internal relation without `sourceIDs`
+  still loads and is not shown.
+* *Provenance.* `sources` keeps its definition, so no citation shown today moves. `detailSources` holds the sources
+  behind `labels` and `related` that are not already in `sources`: each listed entry's effective set (for a derived
+  entry the anchor association and the standard content), the shown example's set, and for a relation its own set,
+  the target concept's and the target label's. Every fact in `labels` and `related` has its sources in one of the two
+  lists.
+* *Partner edition.* No new rule. A.7 already requires every label, example and relation to carry its own permitted
+  list and a relation's target to be a checked concept in the payload.
+* *MCP tool.* A candidate shows at most 6 label rows and 6 relations; an alternative shows only its matched row,
+  without perspectives, contexts or example, and no relations. `sources` is projected as before; `detail_sources`
+  shows at most 5 records of ID and title. Every capped list has an omitted counter. Meanings are still fitted whole
+  and the best candidate always fits.
+
+== Alternatives rejected
+
+* *Adding the new sources to `sources`.* Sources are ordered by ID and the tool shows five. Sources of new rows could
+  push out the citation of a definition that is shown today.
+* *Admitting each row only when all its citations fit.* It makes every shown fact cited, at the cost of a second
+  fitter that admits facts one by one, ID-only source records and a best candidate that can be left out. The tool
+  already caps lists and reports what it left out; `detail_sources_omitted` does the same here. A shown row can
+  therefore rest on a source that is only counted.
+* *A `usage` object with a type enum, a reference to the written-out entry and a note.* One string says what an
+  abbreviation stands for without reference rules. Schema 1 has no per-label note.
+* *Guessing abbreviations from casing or length.* It would mislabel short words.
+* *Inheriting a relation's sources from its concept.* A source that backs a concept does not attest its relations.
+
+== Consequences
+
+=== Positive
+
+* An answer shows every written form, who uses it, and the related concepts, with the abbreviation spelled out.
+* A 1.0 or 1.1 payload gains `labels` and sourced `related` without republication.
+
+=== Negative
+
+* Answers are larger; the caps keep the worst case inside the output budget.
+* In the tool, a label or relation can be shown while its source is only counted in `detail_sources_omitted` or
+  `sources_omitted`. The Go result always has both lists in full.
+* Internal relations without `sourceIDs` are not shown until the publisher sources them.

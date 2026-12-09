@@ -1,6 +1,6 @@
 package runatal
 
-// Contract limits (schema 1.1). See doc/contract.adoc, "Snapshot contract", "Text handling" and Appendix A.6.
+// Contract limits (schema 1.2). See doc/contract.adoc, "Snapshot contract", "Text handling" and Appendix A.6.
 const (
 	maxManifestBytes = 16 << 10 // 16 KiB
 	maxPayloadBytes  = 16 << 20 // 16 MiB

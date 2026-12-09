@@ -32,7 +32,7 @@ const (
 // internalFixture returns the small hand-built internal payload that testdata/internal/ holds. Its words are
 // ordinary Norwegian and English public-transport words, and its sources are public standards, the public developer
 // documentation, example.org pages or made-up internal sources without a URI. Some facts cite their own sources and
-// some omit them and inherit from the containing record, as the internal edition allows.
+// some omit them and inherit from the containing record, as the internal edition allows. It is a schema 1.2 payload.
 //
 //	sources       netex (open/open), transmodel (open), entur-developer (open), example-glossary (partner/open),
 //	              example-internal-notes, example-support-notes, example-usage, example-editorial (internal)
@@ -46,6 +46,9 @@ const (
 //	concepts      quay, stop-place, line, service-journey (standardTerm), dated-service-journey (standardTerm),
 //	              replacement-journey (related anchor only), ticket (no anchor), tariff-zone (close anchor only),
 //	              booking-area
+//	relations     quay broader stop-place (unsourced: loads, not shown); line related service-journey (a later
+//	              concept); service-journey related dated-service-journey and dated-service-journey broader
+//	              service-journey (a cycle); replacement-journey broader and related service-journey (both kinds)
 //	weights       sj-rute observed 600; line-rute editorial 200; quay-kai zero, without sources
 //
 // The words the tests rely on:
@@ -56,7 +59,8 @@ const (
 //	                       (passenger): a tie for passengers
 //	tognummer              service-journey (operator, planner) and dated-service-journey (no perspective)
 //	datert avgang          dated-service-journey: standardTerm rendering with a definition and a scope note
-//	DSJ                    dated-service-journey: an abbreviation of developer and entur-internal
+//	DSJ                    dated-service-journey: an abbreviation of DatedServiceJourney, of developer and
+//	                       entur-internal
 //	buss for tog           replacement-journey: preferred for passengers in mode-rail; the fallback is
 //	                       erstatningsavgang
 //	billett (billetten)    ticket: preferred for passengers, with an example that "jeg finner ikke billetten" cues
@@ -74,7 +78,7 @@ func internalFixture() obj {
 	}
 	return obj{
 		"schemaMajor":          1,
-		"schemaMinor":          1,
+		"schemaMinor":          2,
 		"requiredCapabilities": arr{},
 		"edition":              "internal",
 		"sequence":             internalSequence,
@@ -182,7 +186,8 @@ func internalFixture() obj {
 				},
 				"definitions": arr{obj{"language": "nb", "text": "En gruppe ruter som markedsføres under samme navn eller nummer.",
 					"sourceIDs": src("transmodel")}},
-				"anchors": arr{obj{"standardID": "std-line", "kind": "exact"}},
+				"anchors":   arr{obj{"standardID": "std-line", "kind": "exact"}},
+				"relations": arr{obj{"kind": "related", "targetID": "service-journey", "sourceIDs": src("example-glossary")}},
 			},
 			obj{
 				"id": "service-journey", "scheme": "pt", "sourceIDs": src("transmodel"), "renderingMode": "standardTerm",
@@ -194,7 +199,8 @@ func internalFixture() obj {
 					obj{"id": "sj-tognummer", "form": "tognummer", "language": "nb", "kind": "alternative",
 						"perspectives": arr{"operator", "planner"}},
 				},
-				"anchors": arr{obj{"standardID": "std-sj", "kind": "exact", "sourceIDs": src("entur-developer")}},
+				"anchors":   arr{obj{"standardID": "std-sj", "kind": "exact", "sourceIDs": src("entur-developer")}},
+				"relations": arr{obj{"kind": "related", "targetID": "dated-service-journey", "sourceIDs": src("transmodel")}},
 			},
 			obj{
 				"id": "dated-service-journey", "scheme": "pt", "sourceIDs": src("netex", "transmodel", "example-internal-notes"),
@@ -203,7 +209,8 @@ func internalFixture() obj {
 				"labels": arr{
 					obj{"id": "dsj-tognummer", "form": "tognummer", "language": "nb", "kind": "alternative",
 						"sourceIDs": src("example-internal-notes")},
-					obj{"id": "dsj-abbr", "form": "DSJ", "kind": "alternative", "perspectives": arr{"developer", "entur-internal"}},
+					obj{"id": "dsj-abbr", "form": "DSJ", "kind": "alternative", "abbreviationOf": "DatedServiceJourney",
+						"perspectives": arr{"developer", "entur-internal"}},
 				},
 				"definitions": arr{obj{"language": "nb", "text": "En avgang på én bestemt driftsdag.", "sourceIDs": src("transmodel")}},
 				"scopeNotes": arr{obj{"language": "nb", "text": "Brukes når en avgang må skilles fra samme avgang andre dager.",
@@ -224,6 +231,10 @@ func internalFixture() obj {
 				"definitions": arr{obj{"language": "nb",
 					"text": "En avgang som erstatter en innstilt avgang, ofte med et annet transportmiddel."}},
 				"anchors": arr{obj{"standardID": "std-sj", "kind": "related"}},
+				"relations": arr{
+					obj{"kind": "broader", "targetID": "service-journey", "sourceIDs": src("example-internal-notes")},
+					obj{"kind": "related", "targetID": "service-journey", "sourceIDs": src("transmodel")},
+				},
 			},
 			obj{
 				"id": "ticket", "scheme": "sales", "sourceIDs": src("example-glossary"), "renderingMode": "preferredTerm",
@@ -275,7 +286,7 @@ func internalManifestFor(t testing.TB, body []byte) Manifest {
 	}
 	return Manifest{
 		SchemaMajor:          1,
-		SchemaMinor:          1,
+		SchemaMinor:          2,
 		RequiredCapabilities: []string{},
 		Edition:              EditionInternal,
 		Sequence:             internalSequence,

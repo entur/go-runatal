@@ -1,11 +1,11 @@
 {
-  "bytes": 16722,
+  "bytes": 17496,
   "edition": "internal",
-  "object": "internal/v1/snapshots/1b6366722d6a58fc088e568b75bb6520667c15e7add428ebf48d2346d2141f4b.json",
+  "object": "internal/v1/snapshots/2cc6cbc16d2196f2ddff86c5ff4e7fdf6db6fd17b6f2731e64f1e08dc92ff73f.json",
   "publishedAt": "2026-11-30T09:00:00Z",
   "requiredCapabilities": [],
   "schemaMajor": 1,
-  "schemaMinor": 1,
+  "schemaMinor": 2,
   "sequence": 5,
-  "sha256": "1b6366722d6a58fc088e568b75bb6520667c15e7add428ebf48d2346d2141f4b"
+  "sha256": "2cc6cbc16d2196f2ddff86c5ff4e7fdf6db6fd17b6f2731e64f1e08dc92ff73f"
 }

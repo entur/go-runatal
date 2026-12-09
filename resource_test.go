@@ -183,11 +183,11 @@ func TestLookupUnionScratchIsBounded(t *testing.T) {
 	}
 }
 
-// TestSourcesOfOverlappingSets unions 64 overlapping, nonidentical sets of 3,999 sources each. The scratch is one
+// TestSourceUnionOverlappingSets unions 64 overlapping, nonidentical sets of 3,999 sources each. The scratch is one
 // mark per catalog source plus the distinct indexes, so the allocation stays within the returned Source values
 // plus 32 bytes per catalog source and 256 KiB of headroom; an earlier implementation that summed the lengths and
 // then sorted allocated about 2.4 MB.
-func TestSourcesOfOverlappingSets(t *testing.T) {
+func TestSourceUnionOverlappingSets(t *testing.T) {
 	const nSources, nSets = 4_000, 64
 	e := &Engine{sources: make([]Source, nSources)}
 	for i := range e.sources {
@@ -206,7 +206,7 @@ func TestSourcesOfOverlappingSets(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	out := e.sourcesOf(&d)
+	out := e.sourcesAt(newSourceUnion(nSources).collect(&d))
 	runtime.ReadMemStats(&after)
 	if len(out) != nSources || out[0].ID != "r0000" || out[nSources-1].ID != "r3999" ||
 		!slices.IsSortedFunc(out, func(a, b Source) int { return strings.Compare(a.ID, b.ID) }) {

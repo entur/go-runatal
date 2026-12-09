@@ -204,3 +204,43 @@ func TestStandardReference(t *testing.T) {
 		t.Errorf("an empty documentation link is encoded: %s", raw)
 	}
 }
+
+// TestDetailSources: DetailSources are exactly the sources of the shown label rows and relations that are not in
+// Sources, ordered by ID, and Sources keeps its definition. Each fact of quay has its own source. Derived by hand:
+// "stopp" matches quay's stopp (no sender, no cue) and renders "Plattform (stopp)". Sources are the concept (src-a),
+// the matched label, the standard display's association and content, the definition (src-b) and the emitted
+// preferred label. The rows add spor and its first example (the derived Quay row adds nothing new); the relation
+// adds its edge, its target concept and the target's preferred label.
+func TestDetailSources(t *testing.T) {
+	p := testPayload()
+	for _, id := range []string{"pref-origin", "spor-origin", "spor-example-origin", "stopp-origin", "assoc-origin",
+		"content-origin", "edge-origin", "target-origin", "target-label-origin"} {
+		addSource(p, id)
+	}
+	quay := conceptAt(p, 0)
+	quay["preferredLabels"].(arr)[0].(obj)["sourceIDs"] = arr{"pref-origin"}
+	spor := quay["labels"].(arr)[0].(obj)
+	spor["sourceIDs"] = arr{"spor-origin"}
+	spor["examples"].(arr)[0].(obj)["sourceIDs"] = arr{"spor-example-origin"}
+	quay["labels"].(arr)[1].(obj)["sourceIDs"] = arr{"stopp-origin"}
+	quay["anchors"].(arr)[0].(obj)["sourceIDs"] = arr{"assoc-origin"}
+	quay["relations"] = arr{obj{"kind": "broader", "targetID": "stop-place", "sourceIDs": arr{"edge-origin"}}}
+	p["standards"].(arr)[0].(obj)["sourceIDs"] = arr{"content-origin"}
+	sp := conceptAt(p, 1)
+	sp["sourceIDs"] = arr{"target-origin"}
+	sp["preferredLabels"].(arr)[0].(obj)["sourceIDs"] = arr{"target-label-origin"}
+	c := candidateFor(t, mustLoad(t, p), Query{Term: "stopp"}, "quay")
+	if c.Text != "Plattform (stopp)" {
+		t.Fatalf("text %q", c.Text)
+	}
+	if want := []string{"assoc-origin", "content-origin", "pref-origin", "src-a", "src-b", "stopp-origin"}; !slices.Equal(sourceIDs(c), want) {
+		t.Errorf("sources %v, want %v", sourceIDs(c), want)
+	}
+	var detail []string
+	for _, s := range c.DetailSources {
+		detail = append(detail, s.ID)
+	}
+	if want := []string{"edge-origin", "spor-example-origin", "spor-origin", "target-label-origin", "target-origin"}; !slices.Equal(detail, want) {
+		t.Errorf("detail sources %v, want %v", detail, want)
+	}
+}

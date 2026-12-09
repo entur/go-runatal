@@ -2,14 +2,16 @@ package runatal
 
 import "encoding/json/jsontext"
 
-// Wire types of the schema 1.1 payload (1.0 is the same without standards[].documentation). They mirror the JSON exactly and stay unexported; Load validates them and
-// builds the engine's own index. Optional members are pointers or idList so absence can be told apart from an
-// explicit value. Unknown members are ignored (later minor versions may add optional fields).
+// Wire types of the schema 1.2 payload (1.1 is the same without labels[].abbreviationOf, 1.0 also without
+// standards[].documentation). They mirror the JSON exactly and stay unexported; Load validates them and builds the
+// engine's own index. Optional members are pointers or idList so absence can be told apart from an explicit value.
+// Unknown members are ignored (later minor versions may add optional fields).
 //
 // Provenance: every fact can carry sourceIDs, an AND set of source dependencies. A present list must be nonempty
 // and resolve in the source catalog. In the internal edition an omitted list inherits from the containing record
-// (example from label; preferred label, label, definition, scope note, anchor association and relation from the
-// concept). Concepts, standard content and nonzero weights must carry their own list.
+// (example from label; preferred label, label, definition, scope note and anchor association from the concept).
+// Concepts, standard content and nonzero weights must carry their own list. A relation never inherits: an internal
+// relation without its own list loads and is not shown.
 
 type wirePayload struct {
 	SchemaMajor          int       `json:"schemaMajor"`
@@ -98,17 +100,20 @@ type wirePrefLabel struct {
 }
 
 // wireLabel is an alternative or hidden label in its curated order. Status is "preferred", "admitted" or
-// "deprecated"; omitted means admitted. A hidden label always scores as hidden.
+// "deprecated"; omitted means admitted. A hidden label always scores as hidden. AbbreviationOf (schema 1.2) stays raw
+// JSON: a 1.0 or 1.1 payload may hold it as an unknown member of any kind, so Load interprets it only at schemaMinor 2
+// or higher.
 type wireLabel struct {
-	ID           string        `json:"id"`
-	Form         string        `json:"form"`
-	Language     *string       `json:"language"`
-	Kind         string        `json:"kind"` // "alternative" or "hidden"
-	Status       *string       `json:"status"`
-	Perspectives []string      `json:"perspectives"`
-	Contexts     []string      `json:"contexts"`
-	Examples     []wireExample `json:"examples"`
-	SourceIDs    idList        `json:"sourceIDs"`
+	ID             string         `json:"id"`
+	Form           string         `json:"form"`
+	Language       *string        `json:"language"`
+	Kind           string         `json:"kind"` // "alternative" or "hidden"
+	Status         *string        `json:"status"`
+	AbbreviationOf jsontext.Value `json:"abbreviationOf"`
+	Perspectives   []string       `json:"perspectives"`
+	Contexts       []string       `json:"contexts"`
+	Examples       []wireExample  `json:"examples"`
+	SourceIDs      idList         `json:"sourceIDs"`
 }
 
 type wireExample struct {

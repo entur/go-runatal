@@ -12,9 +12,9 @@ import (
 
 // Output budget. Claude Code moves a tool result over 50,000 characters to a file, so the envelope stays at
 // 48 KiB. The projector fills lists only while the payload fits payloadBytes, which leaves envelopeReserve for the
-// envelope root (schema_version, an event_id of at most 128 bytes) and the omitted counters. One meaning or one
-// standard pointer at its field caps is far below payloadBytes, so the best candidate and the first pointer are
-// always shown.
+// envelope root (schema_version, an event_id of at most 128 bytes) and the omitted counters. One meaning at its
+// field and list caps fits payloadBytes with the payload root, and one standard pointer is far below it, so the best
+// candidate and the first pointer are always shown.
 const (
 	maxEnvelopeBytes = 48 * output.KiB
 	envelopeReserve  = 512
@@ -30,6 +30,11 @@ const (
 	maxSources      = 5
 	maxReasons      = 8
 	maxPointers     = 8 // the engine's limit per name
+	maxLabels       = 6 // label rows of a candidate; an alternative shows only its matched row
+	maxRelated      = 6 // relations of a candidate; an alternative shows none
+	maxDetail       = 5 // detail sources
+	maxPerspectives = 8 // perspective IDs per label row
+	maxContexts     = 4 // context IDs per label row
 )
 
 // Field caps, in JSON-encoded bytes as retrieved measures them.
@@ -42,6 +47,9 @@ const (
 	uriBytes        = 1_024 // source URIs, standard IRIs and documentation links
 	codeBytes       = 64    // enumerated values: edition, confidence, reason code, audience, classification
 	valueBytes      = 128   // a reason's value: a status or a perspective ID
+	rowTextBytes    = 256   // a label row's form, written-out form and example, a related term, a detail source title
+	languageBytes   = 35    // a language tag
+	queryIDBytes    = 64    // perspective and context IDs
 )
 
 // result is the tool's payload, below untrusted_data.
@@ -91,6 +99,40 @@ type meaning struct {
 	ReasonsOmitted int        `json:"reasons_omitted,omitempty" jsonschema:"Reasons left out. Absent means none."`
 	Sources        []source   `json:"sources" jsonschema:"Sources this meaning rests on."`
 	SourcesOmitted int        `json:"sources_omitted,omitempty" jsonschema:"Sources left out to keep the result small. Absent means none."`
+
+	Labels               []label        `json:"labels" jsonschema:"The written forms of this meaning: the form that matched first, then the others. An alternative shows only the matched form."`
+	LabelsOmitted        int            `json:"labels_omitted,omitempty" jsonschema:"Written forms left out. Absent means none."`
+	Related              []related      `json:"related" jsonschema:"Related meanings: broader ones and related ones. Empty for an alternative."`
+	RelatedOmitted       int            `json:"related_omitted,omitempty" jsonschema:"Related meanings left out. Absent means none."`
+	DetailSources        []detailSource `json:"detail_sources" jsonschema:"Further sources behind labels and related that are not in sources."`
+	DetailSourcesOmitted int            `json:"detail_sources_omitted,omitempty" jsonschema:"Detail sources left out. Absent means none."`
+}
+
+// label is one written form of a meaning.
+type label struct {
+	Matched             bool     `json:"matched,omitempty" jsonschema:"True on the form that matched the term."`
+	Form                string   `json:"form"`
+	Language            string   `json:"language,omitempty" jsonschema:"Language tag, for example nb or en."`
+	Status              string   `json:"status" jsonschema:"pref, preferred, admitted, deprecated, hidden (a search aid, not a word to use) or standard."`
+	Type                string   `json:"type,omitempty" jsonschema:"standard-name, translation (the English name) or abbreviation. Absent when the guide does not say."`
+	AbbreviationOf      string   `json:"abbreviation_of,omitempty" jsonschema:"What the abbreviation stands for."`
+	Perspectives        []string `json:"perspectives,omitempty" jsonschema:"Perspective IDs of those who use this form."`
+	PerspectivesOmitted int      `json:"perspectives_omitted,omitempty" jsonschema:"Perspective IDs left out. Absent means none."`
+	Contexts            []string `json:"contexts,omitempty" jsonschema:"Context IDs where this form is used."`
+	ContextsOmitted     int      `json:"contexts_omitted,omitempty" jsonschema:"Context IDs left out. Absent means none."`
+	Example             string   `json:"example,omitempty" jsonschema:"An example of the form in use."`
+}
+
+// related is a concept a meaning relates to.
+type related struct {
+	Kind      string `json:"kind" jsonschema:"broader (a more general meaning) or related."`
+	ConceptID string `json:"concept_id" jsonschema:"Stable ID of the related meaning. Empty when it cannot be shown exactly."`
+	Term      string `json:"term" jsonschema:"The related meaning's preferred word."`
+}
+
+type detailSource struct {
+	ID    string `json:"id" jsonschema:"Source ID. Empty when it cannot be shown exactly."`
+	Title string `json:"title"`
 }
 
 type confidence struct {
@@ -141,10 +183,10 @@ func project(r runatal.Result) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
-	if out.Candidates, used, err = fit(r.Candidates, maxCandidates, used, project1); err != nil {
+	if out.Candidates, used, err = fit(r.Candidates, maxCandidates, used, projectCandidate); err != nil {
 		return result{}, err
 	}
-	if out.Alternatives, used, err = fit(r.Alternatives, maxAlternatives, used, project1); err != nil {
+	if out.Alternatives, used, err = fit(r.Alternatives, maxAlternatives, used, projectAlternative); err != nil {
 		return result{}, err
 	}
 	if len(r.StandardPointers) > 0 {
@@ -209,7 +251,17 @@ func projectSources(ss []runatal.Source) ([]source, int) {
 	return out, len(ss) - len(out)
 }
 
-func project1(c runatal.Candidate) meaning {
+func projectCandidate(c runatal.Candidate) meaning { return project1(c, true) }
+
+func projectAlternative(c runatal.Candidate) meaning { return project1(c, false) }
+
+// project1 projects a meaning. A candidate shows up to maxLabels label rows in full and up to maxRelated relations;
+// an alternative shows only its matched row, without perspectives, contexts or example, and no relations.
+func project1(c runatal.Candidate, candidate bool) meaning {
+	labels, relations := 1, 0
+	if candidate {
+		labels, relations = maxLabels, maxRelated
+	}
 	m := meaning{
 		ConceptID:      retrieved.Opaque(c.ConceptID, idBytes),
 		Text:           retrieved.Inline(c.Text, termBytes),
@@ -241,7 +293,48 @@ func project1(c runatal.Candidate) meaning {
 	}
 	m.Sources, m.SourcesOmitted = projectSources(c.Sources)
 	m.ReasonsOmitted = len(c.Reasons) - len(m.Reasons)
+	m.Labels = make([]label, 0, min(len(c.Labels), labels))
+	for _, l := range c.Labels[:min(len(c.Labels), labels)] {
+		m.Labels = append(m.Labels, projectLabel(l, candidate))
+	}
+	m.Related = make([]related, 0, min(len(c.Related), relations))
+	for _, r := range c.Related[:min(len(c.Related), relations)] {
+		m.Related = append(m.Related, related{
+			Kind:      retrieved.Structural(r.Kind, codeBytes),
+			ConceptID: retrieved.Opaque(r.ConceptID, idBytes),
+			Term:      retrieved.Inline(r.Term, rowTextBytes),
+		})
+	}
+	m.DetailSources = make([]detailSource, 0, min(len(c.DetailSources), maxDetail))
+	for _, s := range c.DetailSources[:min(len(c.DetailSources), maxDetail)] {
+		m.DetailSources = append(m.DetailSources, detailSource{ID: retrieved.Opaque(s.ID, idBytes), Title: retrieved.Inline(s.Title, rowTextBytes)})
+	}
+	m.LabelsOmitted = len(c.Labels) - len(m.Labels)
+	m.RelatedOmitted = len(c.Related) - len(m.Related)
+	m.DetailSourcesOmitted = len(c.DetailSources) - len(m.DetailSources)
 	return m
+}
+
+// projectLabel projects one label row; full adds its perspectives, contexts and example. Each ID list shows the row's
+// leading IDs up to its cap, leaving out any of them that cannot be shown exactly; its counter says how many of the
+// row's IDs are not shown.
+func projectLabel(l runatal.Label, full bool) label {
+	p := label{
+		Matched:        l.Matched,
+		Form:           retrieved.Inline(l.Form, rowTextBytes),
+		Language:       retrieved.Structural(l.Language, languageBytes),
+		Status:         retrieved.Structural(l.Status, codeBytes),
+		Type:           retrieved.Structural(string(l.Type), codeBytes),
+		AbbreviationOf: retrieved.Inline(l.AbbreviationOf, rowTextBytes),
+	}
+	if full {
+		p.Perspectives, _ = retrieved.OpaqueSlice(l.Perspectives[:min(len(l.Perspectives), maxPerspectives)], queryIDBytes, maxPerspectives)
+		p.Contexts, _ = retrieved.OpaqueSlice(l.Contexts[:min(len(l.Contexts), maxContexts)], queryIDBytes, maxContexts)
+		p.Example = retrieved.Inline(l.Example, rowTextBytes)
+	}
+	p.PerspectivesOmitted = len(l.Perspectives) - len(p.Perspectives)
+	p.ContextsOmitted = len(l.Contexts) - len(p.Contexts)
+	return p
 }
 
 // encodedSize is v's length as encoding/json writes it, which is what the kit measures.

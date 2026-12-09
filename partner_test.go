@@ -63,7 +63,7 @@ func partnerFacts() []partnerFact {
 		}},
 		{"alternative label", func(p obj) (obj, string) {
 			f := obj{"id": "l-" + canary, "form": canary, "language": "nb", "kind": "alternative", "status": "preferred",
-				"perspectives": arr{"passenger"}, "contexts": arr{"mode-rail"}, "sourceIDs": permitted()}
+				"abbreviationOf": canary, "perspectives": arr{"passenger"}, "contexts": arr{"mode-rail"}, "sourceIDs": permitted()}
 			return f, fmt.Sprintf("concepts[0].labels[%d].sourceIDs", push(c(p, 0), "labels", f))
 		}},
 		{"hidden label", func(p obj) (obj, string) {
@@ -423,6 +423,13 @@ func TestPartnerEngineHoldsOnlyOwnSources(t *testing.T) {
 		}
 		if scopes, ok := wc["scopeNotes"].(arr); ok {
 			check(c.id+" scope", c.scope.sources, declared(scopes[0].(obj)))
+		}
+		relations, _ := wc["relations"].(arr)
+		if len(c.related) != len(relations) {
+			t.Errorf("%s: %d relations kept of %d", c.id, len(c.related), len(relations))
+		}
+		for ri, r := range c.related {
+			check(c.id+" relation", r.sources, declared(relations[ri].(obj)))
 		}
 		anchor := wc["anchors"].(arr)[0].(obj)
 		check(c.id+" standard association", c.standard.association, declared(anchor))

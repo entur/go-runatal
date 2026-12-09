@@ -2,6 +2,7 @@ package mcptool
 
 import (
 	"encoding/json"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +27,12 @@ func poisoned() runatal.Result {
 		Reasons:    []runatal.Reason{{Code: runatal.ReasonCode(trust.Unsafe), Value: trust.Poison("value"), Points: 1}},
 		Confidence: runatal.Confidence{Level: runatal.ConfidenceLevel(trust.JSONBreakout), Basis: runatal.ConfidenceBasis(trust.Unsafe)},
 		Sources:    []runatal.Source{src, src},
+		Labels: []runatal.Label{{Matched: true, Form: trust.Poison("form"), Language: trust.Poison("language"),
+			Status: trust.Poison("status"), Type: runatal.LabelType(trust.Unsafe), AbbreviationOf: trust.Poison("abbreviation"),
+			Perspectives: []string{trust.Poison("perspective")}, Contexts: []string{trust.Poison("context")},
+			Example: trust.Poison("example")}},
+		Related:       []runatal.Related{{Kind: trust.Poison("kind"), ConceptID: trust.Poison("related"), Term: trust.Poison("term")}},
+		DetailSources: []runatal.Source{src},
 	}
 	return runatal.Result{
 		NormalizedTerm: trust.Poison("term"), MatchedForm: trust.Poison("form"),
@@ -59,6 +66,11 @@ func TestProjectTrust(t *testing.T) {
 		"standard.scheme":       {m.Standard.Scheme, termBytes}, "standard.name": {m.Standard.Name, termBytes},
 		"pointer.standard.name": {out.StandardPointers[0].Standard.Name, termBytes},
 		"pointer.source.title":  {out.StandardPointers[0].Sources[0].Title, titleBytes},
+		"label.form":            {m.Labels[0].Form, rowTextBytes}, "label.language": {m.Labels[0].Language, languageBytes},
+		"label.status": {m.Labels[0].Status, codeBytes}, "label.type": {m.Labels[0].Type, codeBytes},
+		"label.abbreviation_of": {m.Labels[0].AbbreviationOf, rowTextBytes}, "label.example": {m.Labels[0].Example, rowTextBytes},
+		"related.kind": {m.Related[0].Kind, codeBytes}, "related.term": {m.Related[0].Term, rowTextBytes},
+		"detail_source.title": {m.DetailSources[0].Title, rowTextBytes},
 	} {
 		trust.AssertWithinJSONBudget(t, field, budget.v, budget.max+2) // the budget excludes the quotes
 		if budget.v == "" {
@@ -67,10 +79,15 @@ func TestProjectTrust(t *testing.T) {
 	}
 	for field, v := range map[string]string{"concept_id": m.ConceptID, "source.id": m.Sources[0].ID, "source.uri": m.Sources[0].URI,
 		"standard.iri": m.Standard.IRI, "standard.documentation": m.Standard.Documentation,
-		"pointer.standard.documentation": out.StandardPointers[0].Standard.Documentation} {
+		"pointer.standard.documentation": out.StandardPointers[0].Standard.Documentation,
+		"related.concept_id":             m.Related[0].ConceptID, "detail_source.id": m.DetailSources[0].ID} {
 		if v != "" {
 			t.Errorf("%s = %q, want it dropped", field, v)
 		}
+	}
+	if l := m.Labels[0]; l.Perspectives != nil || l.PerspectivesOmitted != 1 || l.Contexts != nil || l.ContextsOmitted != 1 {
+		t.Errorf("label IDs %v (+%d), %v (+%d): want them dropped and counted", l.Perspectives, l.PerspectivesOmitted,
+			l.Contexts, l.ContextsOmitted)
 	}
 	if !strings.Contains(m.Definition, trust.Readable) {
 		t.Errorf("definition %q lost the readable canary", m.Definition)
@@ -107,17 +124,39 @@ func TestProjectTrust(t *testing.T) {
 		}}})
 }
 
-// huge is a result at the engine's bounds: 256 matched referents, every string at its contract maximum, made of
-// characters that encoding/json escapes, and far more sources and reasons than the caps.
+// huge is a result at the engine's bounds: 256 matched referents, every string at its contract maximum (or past its
+// cap where the contract has none), made of characters that encoding/json escapes, and far more sources, reasons,
+// label rows, IDs, relations and detail sources than the caps. IDs are exactly at their caps, so all are shown.
 func huge() runatal.Result {
 	note := strings.Repeat("&", 8_192)
 	term := strings.Repeat("<", 128)
 	src := runatal.Source{ID: strings.Repeat("s", 512), Title: strings.Repeat(`"`, 1_024), URI: strings.Repeat("u", 1_024),
 		Audience: strings.Repeat("a", 1_024), Classification: strings.Repeat("c", 1_024)}
+	ids := func(n int, c string) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = strings.Repeat(c, 64)
+		}
+		return out
+	}
+	row := runatal.Label{Matched: true, Form: term, Language: strings.Repeat("l", 35), Status: strings.Repeat("s", 100),
+		Type: runatal.LabelType(strings.Repeat("t", 100)), AbbreviationOf: term, Perspectives: ids(100, "p"), Contexts: ids(100, "x"),
+		Example: strings.Repeat("&", 4_096)}
 	c := runatal.Candidate{
 		ConceptID: strings.Repeat("c", 512), PreferredLabel: term, Text: term + " (" + term + ")", StandardName: term,
 		Standard: hugeStandard(), Definition: note, Scope: note,
 		Reasons: make([]runatal.Reason, 20), Sources: make([]runatal.Source, 60),
+		RuleScore: math.MinInt, Observed: math.MinInt, Editorial: math.MinInt, RankMillis: math.MinInt, Confidence: runatal.Confidence{Level: runatal.ConfidenceLevel(strings.Repeat("l", 64)), Basis: runatal.ConfidenceBasis(strings.Repeat("b", 64)), RuleMargin: math.MinInt},
+		Labels: make([]runatal.Label, 64), Related: make([]runatal.Related, 40), DetailSources: make([]runatal.Source, 60),
+	}
+	for i := range c.Labels {
+		c.Labels[i] = row
+	}
+	for i := range c.Related {
+		c.Related[i] = runatal.Related{Kind: strings.Repeat("k", 100), ConceptID: strings.Repeat("r", 512), Term: term}
+	}
+	for i := range c.DetailSources {
+		c.DetailSources[i] = src
 	}
 	for i := range c.Reasons {
 		c.Reasons[i] = runatal.Reason{Code: runatal.ReasonSender, Value: strings.Repeat("p", 64), Points: 2}
@@ -217,8 +256,38 @@ func TestProjectBudget(t *testing.T) {
 	if len(m.Sources) != maxSources || m.SourcesOmitted != 60-maxSources || len(m.Reasons) != maxReasons || m.ReasonsOmitted != 20-maxReasons {
 		t.Errorf("sources %d (+%d omitted), reasons %d (+%d omitted)", len(m.Sources), m.SourcesOmitted, len(m.Reasons), m.ReasonsOmitted)
 	}
-	if m.ConceptID == "" || m.Sources[0].ID == "" || m.Sources[0].URI == "" {
+	if len(m.Labels) != maxLabels || m.LabelsOmitted != 64-maxLabels || len(m.Related) != maxRelated || m.RelatedOmitted != 40-maxRelated ||
+		len(m.DetailSources) != maxDetail || m.DetailSourcesOmitted != 60-maxDetail {
+		t.Errorf("labels %d (+%d), related %d (+%d), detail sources %d (+%d)", len(m.Labels), m.LabelsOmitted, len(m.Related),
+			m.RelatedOmitted, len(m.DetailSources), m.DetailSourcesOmitted)
+	}
+	for _, l := range m.Labels {
+		if len(l.Perspectives) != maxPerspectives || l.PerspectivesOmitted != 100-maxPerspectives || len(l.Contexts) != maxContexts ||
+			l.ContextsOmitted != 100-maxContexts || l.Example == "" {
+			t.Fatalf("label row %+v", l)
+		}
+	}
+	if m.ConceptID == "" || m.Sources[0].ID == "" || m.Sources[0].URI == "" || m.Related[0].ConceptID == "" || m.DetailSources[0].ID == "" {
 		t.Error("an ID or link at its contract maximum was dropped")
+	}
+	// An alternative shows only its matched row, without IDs or example, and no relations; the counters say so.
+	a := projectAlternative(r.Alternatives[0])
+	if len(a.Labels) != 1 || a.LabelsOmitted != 63 || len(a.Related) != 0 || a.RelatedOmitted != 40 {
+		t.Errorf("alternative labels %d (+%d), related %d (+%d)", len(a.Labels), a.LabelsOmitted, len(a.Related), a.RelatedOmitted)
+	}
+	if l := a.Labels[0]; !l.Matched || l.Form == "" || l.AbbreviationOf == "" || l.Perspectives != nil || l.Contexts != nil ||
+		l.Example != "" || l.PerspectivesOmitted != 100 || l.ContextsOmitted != 100 {
+		t.Errorf("alternative row %+v", l)
+	}
+	// Only the first 8 perspective and 4 context IDs are candidates for display. One of them that cannot be shown
+	// exactly within 64 bytes is left out and counted, and a later ID does not take its place.
+	inexact := strings.Repeat("p", 63) + "<"
+	perspectives := []string{inexact, "a", "b", "c", "d", "e", "f", "g", "ninth"}
+	contexts := []string{strings.Repeat("c", 65), "w", "x", "y", "fifth"}
+	l := projectLabel(runatal.Label{Form: "spor", Perspectives: perspectives, Contexts: contexts}, true)
+	if !slices.Equal(l.Perspectives, perspectives[1:8]) || l.PerspectivesOmitted != 2 || !slices.Equal(l.Contexts, contexts[1:4]) ||
+		l.ContextsOmitted != 2 {
+		t.Errorf("label IDs %v (+%d), %v (+%d)", l.Perspectives, l.PerspectivesOmitted, l.Contexts, l.ContextsOmitted)
 	}
 	data, err := json.Marshal(out)
 	if err != nil {
@@ -231,15 +300,26 @@ func TestProjectBudget(t *testing.T) {
 	if len(wire) > maxEnvelopeBytes || maxEnvelopeBytes >= 50_000 {
 		t.Errorf("envelope is %d bytes, budget %d", len(wire), maxEnvelopeBytes)
 	}
+	// The fixture's best meaning at its caps fits with the payload root, its counters included, and a separating
+	// comma, within the contract's conservative field-cap bound for one candidate (doc/contract.adoc, "Output
+	// budget"), which is itself below the payload budget.
+	const contractBound = 47_446
 	single, err := encodedSize(m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if single > payloadBytes/2 {
-		t.Errorf("one meaning at its caps is %d bytes; keep it well below the payload budget %d", single, payloadBytes)
+	empty := out
+	empty.Candidates, empty.Alternatives = []meaning{}, []meaning{}
+	root, err := encodedSize(empty)
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Logf("envelope %d bytes: %d candidates, %d alternatives; one meaning at its caps is %d bytes",
-		len(wire), len(out.Candidates), len(out.Alternatives), single)
+	if root+single+1 > contractBound || contractBound > payloadBytes {
+		t.Errorf("fixture at its caps: payload root %d + one meaning %d bytes exceeds the contract bound %d (payload budget %d)",
+			root, single, contractBound, payloadBytes)
+	}
+	t.Logf("envelope %d bytes: %d candidates, %d alternatives; fixture at its caps: root %d, one meaning %d bytes",
+		len(wire), len(out.Candidates), len(out.Alternatives), root, single)
 
 	p, err := Package(fake{meta: meta(runatal.EditionInternal), results: map[string]runatal.Result{"huge": r}}, runatal.InternalView, Options{})
 	if err != nil {

@@ -72,8 +72,9 @@ func TestEngine(t *testing.T) {
 			packagetest.Check(t, p, []packagetest.Case{
 				{Tool: ToolName, Arguments: tc.args, Check: func(t testing.TB, res *mcp.CallToolResult) {
 					_, got := payloadOf[result](t, res)
-					if got.Missing || len(got.Candidates) == 0 || got.Candidates[0].Text == "" || len(got.Candidates[0].Sources) == 0 {
-						t.Errorf("payload = %+v, want a rendered candidate with sources", got)
+					if got.Missing || len(got.Candidates) == 0 || got.Candidates[0].Text == "" || len(got.Candidates[0].Sources) == 0 ||
+						len(got.Candidates[0].Labels) == 0 || !got.Candidates[0].Labels[0].Matched {
+						t.Errorf("payload = %+v, want a rendered candidate with sources and its matched form first", got)
 					}
 					if got.Snapshot.Edition != string(e.Metadata().Edition) || got.Snapshot.Sequence != e.Metadata().Sequence {
 						t.Errorf("snapshot = %+v", got.Snapshot)
