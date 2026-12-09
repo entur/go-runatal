@@ -66,8 +66,8 @@ type answer struct {
 // result is one row: short, or with full set the full record.
 type result struct {
 	NormalizedTerm      string    `json:"normalized_term" jsonschema:"The term in lookup form: normalised, case-folded, whitespace collapsed."`
-	Missing             bool      `json:"missing" jsonschema:"True when the guide knows no form of the term and no standard pointer matches. Candidates and alternatives are then empty."`
-	MatchedForm         string    `json:"matched_form,omitempty" jsonschema:"The form of the term that matched."`
+	Missing             bool      `json:"missing" jsonschema:"True when the guide knows no form of the term, no standard pointer matches and no compound-head meaning is found. Candidates and alternatives are then empty."`
+	MatchedForm         string    `json:"matched_form,omitempty" jsonschema:"The key that matched, which may be the final part of an unknown compound (confidence.basis compound-head)."`
 	Ambiguous           bool      `json:"ambiguous" jsonschema:"True when several meanings score too close to tell apart. The leading ones are in candidates; candidates_omitted counts any left out."`
 	Candidates          []meaning `json:"candidates" jsonschema:"The plausible meanings, best first. candidates_omitted counts any left out."`
 	Alternatives        []meaning `json:"alternatives" jsonschema:"Other meanings the guide knows for the term, less likely here."`
@@ -148,7 +148,7 @@ type detailSource struct {
 
 type confidence struct {
 	Level      string `json:"level" jsonschema:"low, medium or high. A categorical heuristic, not a probability."`
-	Basis      string `json:"basis" jsonschema:"Why: ambiguous, sole-referent, margin-with-cue, margin-without-cue or alternative."`
+	Basis      string `json:"basis" jsonschema:"Why: ambiguous, sole-referent, margin-with-cue, margin-without-cue, alternative or compound-head (the whole term is unknown; this is a meaning of matched_form, its possible final part)."`
 	RuleMargin int    `json:"rule_margin" jsonschema:"Rule score minus the best rule score of the other meanings; 0 when there are none."`
 }
 

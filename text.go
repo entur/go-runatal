@@ -123,6 +123,10 @@ func suffixTable() [16]suffix {
 // minLemmaStemRunes is how many runes must remain after stripping a suffix.
 const minLemmaStemRunes = 2
 
+// minCompoundRunes is the fewest runes each part of a compound split has: the modifier, also after removing a
+// linking s or e, and the head (prototype-v2, "Matching").
+const minCompoundRunes = 3
+
 // isStopword reports whether a normalised token is one of the profile's example-cue stopwords.
 func isStopword(t string) bool {
 	switch t {

@@ -23,8 +23,8 @@
 // The same code serves both editions: the view chooses the wording, and a result from the other edition fails the
 // call instead of being shown. Partner wording names nothing internal.
 //
-// Like the root package, mcptool starts no goroutines, reads no environment and does no logging: a lookup that
-// finds no meaning is handed to [Options.OnMiss], and the host writes it.
+// Like the root package, mcptool starts no goroutines, reads no environment and does no logging: every record that
+// [runatal.NewMiss] returns for a lookup is handed to [Options.OnMiss], and the host writes it.
 //
 // With [Options.SaveSuggestion] set, the package also declares the additive write [SuggestionToolName]
 // (doc/contract.adoc, "Word suggestions"):
@@ -82,9 +82,10 @@ type Lookuper interface {
 
 // Options configures Package. The zero value is valid.
 type Options struct {
-	// OnMiss receives the record of every looked-up term where neither the dictionary nor the standard pointer lookup
-	// found a match, built with runatal.NewMiss (doc/contract.adoc, "Missing words"). A call with several terms
-	// hands over one record per missed term, repeats included, in input order, and only after every term has been
+	// OnMiss receives the record of every looked-up term for which runatal.NewMiss returns one: a term where neither
+	// the dictionary nor the standard pointer lookup found a match, or an unknown compound answered with its last part
+	// (doc/contract.adoc, "Missing words"). A call with several terms hands over one record per such term, repeats
+	// included, in input order, and only after every term has been
 	// answered; a call that fails before dispatch hands over none. The host writes each as one runatal_miss log event and may add
 	// its own service name and, on a partner host, the partner organisation, which it can take from ctx. The record
 	// never holds the phrase. OnMiss runs synchronously on the call's goroutine before the result is returned, so it

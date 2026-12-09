@@ -68,11 +68,15 @@ reads the environment, logs or keeps mutable package state.
 ** *Rules profiles.* A.3 defines the accepted profile values. Profile selection applies independently of schema
    evolution. A change introduced through an optional schema member that older readers must enforce requires a
    new major or a required capability.
-** *Rollout of `prototype-v2`.* A reader before this one accepts only `prototype-v1` and refuses a `prototype-v2`
-   payload with `ErrUnsupportedVersion`: a refresh store with a snapshot keeps serving it and reports
-   `unsupported-version`, and a store without one stays unavailable. So:
+** *Rollout of `prototype-v2`.* A reader that supports only `prototype-v1` refuses a `prototype-v2` payload with
+   `ErrUnsupportedVersion`: a refresh store with a snapshot keeps serving it and reports `unsupported-version`, and a
+   store without one stays unavailable. A reader that accepts `prototype-v2` without the complete profile (an
+   unreleased build between its two parts lacks the compound rule) loads the payload and answers differently, so the
+   installed reader is verified, not only the profile name. So:
 ... Every host of the edition first runs a reader that accepts both profiles while the publisher still serves
-    `prototype-v1`, and is verified to load its current snapshot and a `prototype-v2` payload.
+    `prototype-v1`. Before the publisher names `prototype-v2`, verify that every host runs a reader that loads its
+    current `prototype-v1` snapshot and applies the complete `prototype-v2` profile, including the compound rule
+    ("Matching"), to a `prototype-v2` payload.
 ... Then the publisher publishes the `prototype-v2` payload under a higher sequence and verifies that the hosts install
     it.
 ... To roll back, republish `prototype-v1` content under a higher sequence and verify that the affected hosts have
@@ -112,7 +116,8 @@ Under `prototype-v2`, a perspective-scoped `preferred` entry then scores as `adm
 === Matching
 
 The snapshot's `rulesVersion` sets the order of the dictionary probes. The first dictionary key with lookup entries
-(A.5) is the `matchedForm`, and its entries are the hits.
+(A.5) is the `matchedForm`, and its entries are the hits. The compound rule below is the one exception: it selects its
+key and entries by its own split and eligibility rules.
 
 * `prototype-v1`: the term is expanded into whole-term lemma forms in order ("Lemma forms").
 * `prototype-v2`: validate the query and first probe the dictionary with `normalizedTerm`. On a miss, test the original
@@ -121,17 +126,49 @@ The snapshot's `rulesVersion` sets the order of the dictionary probes. The first
   and uncased letters fail the test. For an all-capitals term the sole fallback dictionary form is the normalised
   tokens joined by one U+0020. Otherwise try the existing ordered, bounded whole-term lemma forms. Skip a repeat of
   `normalizedTerm`. The first dictionary key with entries is `matchedForm` and supplies all the hits. If all
-  dictionary probes miss, try the existing standard-pointer lookup on `normalizedTerm`, then return a miss if there is
-  no pointer. The capitals gate applies only to dictionary lookup. Phrase cues and rendering's same-word comparison
-  use their existing lemma rules.
+  dictionary probes miss, try the existing standard-pointer lookup on `normalizedTerm`. After a miss on that probe,
+  try the compound rule below before returning a miss. The capitals gate applies only to dictionary lookup. Phrase cues
+  and rendering's same-word comparison use their existing lemma rules.
 +
 The whole key comes first, so an exact punctuated entry (`dag-rute`) wins over the tokenised form (`dag rute`), and an
 all-capitals query can match the whole key, the joined normalised tokens or an exact standard pointer without suffix
 stripping: with only `PS` indexed, `PSA` is a miss, where `prototype-v1` strips `a` and matches `ps`.
 
-*Standard pointers.* Only when no form has entries, the engine compares the term's normalised whole form
-(`normalizedTerm`) with the normalised `name` of every *eligible* standard bundle: one with a `name` and a
-`documentation` link (A.3) that no concept in the snapshot anchors with `exact` or `close`. The comparison is exact
+*Compound head* (`prototype-v2` only). The rule runs only after every dictionary probe and the standard-pointer probe
+have missed, so a whole-key, joined-token or lemma hit and an exact standard pointer always win over it. The validated
+`normalizedTerm` must equal its sole token, and every rune in the key must be a Unicode letter; spaces, punctuation,
+hyphens, digits and standalone combining marks prevent the rule. Apply the all-capitals test to the original
+`Query.Term` and skip the rule on an all-capitals input.
+
+Try each rune boundary that leaves at least three runes on either side, at most 123 boundaries under A.6. The modifier
+(the left part) needs a standalone key with an eligible entry. Probe it intact first, then with one final `s` or `e`
+removed if at least three runes remain. For each attested modifier, use the first key from the right part's existing
+ordered lemma candidates ("Lemma forms") that has at least three runes and at least one eligible standalone entry: the
+*head*. A word known only inside a multiword key is not a standalone key. An *eligible* entry has stored status
+`primary`, `preferred` or `admitted`, language unset or exactly `nb`, and `abbreviationOf` unset as decoded for the
+snapshot's schema minor. Hidden, deprecated and derived standard entries, and entries with a recognized
+`abbreviationOf`, supply no evidence for a split
+and are not ranked. Skip unsuccessful boundaries. A fallback requires exactly one distinct head key across successful
+boundaries. Stop with a miss at the second distinct key: with `tog`, `reise`, `togreise`, `reiseplan` and `plan` all
+indexed, `togreiseplan` splits as `tog|reiseplan` and `togreise|plan` and is a miss.
+
+The hits are the eligible entries of the head key alone. They are ranked with the prepared original query ("Rule
+score"), and every meaning has `confidence.level` `low` and `confidence.basis` `compound-head` ("Selection, ambiguity
+and confidence"). `matchedForm` is the head key after any lemma change, `normalizedTerm` the whole compound and
+`missing` false. The whole term is still a wanted word ("Missing words"). Each boundary probes the modifier at most
+twice and makes one pass over the head's lemma candidates (at most 17 vocabulary and 17 dictionary probes); one head
+key, of at most 256 entries, is ranked once. There is no recursive split, no index scan, no punctuation folding and no
+spelling correction: a publisher indexes alternate spellings explicitly, including as hidden search aids, and a
+spelling that independently satisfies this rule may still yield its head.
+
+The split is evidence of form only. A word that is not a compound but is spelled as two known words passes: with only
+`mat` and `ros` indexed, `matros` (a sailor) gives the meaning of `ros` (praise), `low` and `compound-head`. A compound
+whose modifier is unknown stays a miss.
+
+*Standard pointers.* Pointers follow the whole-term dictionary probes and precede the compound probe: only when no
+whole-term dictionary probe has entries, the engine compares the term's normalised whole form (`normalizedTerm`) with
+the normalised `name` of every *eligible* standard bundle: one with a `name` and a `documentation` link (A.3) that no
+concept in the snapshot anchors with `exact` or `close`. The comparison is exact
 equality: no lemma forms, no `english`, and the phrase, perspectives and contexts take no part. The pointer index
 contributes no dictionary entries or vocabulary. A hit gives `standardPointers`, one per eligible bundle with that
 name, ordered by `scheme` and then `iri` in byte order. `matchedForm` is then `normalizedTerm`, `ambiguous` is false,
@@ -139,13 +176,17 @@ and `candidates` and `alternatives` are empty. Strongly anchored bundles are exc
 when dictionary tokenisation yields no hit (under `prototype-v1` a punctuated name such as `Frame-Link` is tokenised by
 the dictionary lookup).
 
-*Miss.* When neither the dictionary lookup nor the pointer lookup finds anything, the result has `missing: true`, an
+*Miss.* When neither the dictionary lookup nor the pointer lookup finds anything, and under `prototype-v2` the
+compound rule finds no head, the result has `missing: true`, an
 empty `matchedForm`, empty `candidates` and `alternatives`, no `standardPointers` and `ambiguous: false`.
 
 === Rule score
 
 Each hit gets an integer rule score, the sum of these contributions, each recorded as a reason. The table gives the
-`prototype-v1` rules; `prototype-v2` replaces the `status` and `sender` rows (below).
+`prototype-v1` rules; `prototype-v2` replaces the `status` and `sender` rows (below). For a compound head ("Matching")
+the hits are the eligible entries of the head key, scored against the prepared original query: its term tokens, their
+prefixes, its phrase tokens (those of the whole term when there is no phrase), sender and contexts. The modifier adds
+no token, context or points.
 
 [cols="1,1,4"]
 |===
@@ -241,11 +282,18 @@ candidate have the cue.
 | `sole-referent` | `medium` or `low` | The only referent (below).
 | `margin-with-cue` | `high` | A clear leader whose reasons include `example-cue` or `context-match`.
 | `margin-without-cue` | `medium` | A clear leader without such a reason.
+| `compound-head` | `low` | `prototype-v2`: every candidate and alternative of a compound head ("Matching").
 |===
 +
 After best-entry selection and referent collapse, a sole referent has `basis: sole-referent` and `ruleMargin: 0`. In
 `prototype-v1` its level is `medium`. In `prototype-v2` its level is `low` if the surviving entry's scoring reasons
 include `context-mismatch`, regardless of the total score, and `medium` otherwise.
++
+For a compound head, every candidate and alternative has `level: low` and `basis: compound-head`, overriding every
+other branch of the table, the sole-referent rule included. Ambiguity, the shortlist, ordering and `ruleMargin` are the
+ordinary ones; the margin measures the competition among the meanings of the head. The meaning of the last part is not
+the meaning of the word: a caller tells a compound fallback from a lemma hit by this basis, since `matchedForm` also
+differs from `normalizedTerm` on a lemma hit.
 +
 Confidence is a heuristic, not a probability.
 . *Weights* (`tiebreak-v1`). Each meaning carries the `observed` and `editorial` weights of its best entry (A.3,
@@ -272,7 +320,8 @@ best entry's contexts.
   before one without, then the lowest `form` in byte order. Without such a label, the standard name when the concept
   has `renderingMode: standardTerm` and a standard display; otherwise the rendering fallback (the `nb` preferred
   label, else the first preferred label).
-. *Head and gloss.* The *given* form is the best entry's stored form. Two texts are the *same word* when they share a
+. *Head and gloss.* The *given* form is the best entry's stored form; for a compound head it is the head entry's, never
+  the whole compound (with `avgang` a primary label, `togavgang` gives `Avgang`). Two texts are the *same word* when they share a
   whole-term lemma form.
 ** When the recipient's perspective has `addressWith: standardTerm` and the concept has a standard display, the head
    is the standard name. The gloss is the given form when it is the same word as neither the head nor the preferred
@@ -304,8 +353,10 @@ comes from the same bundle.
 | Field (JSON) | Meaning
 
 | `normalizedTerm` | The term in lookup key form ("Text handling").
-| `missing` | Neither a lookup entry nor a standard pointer matched ("Matching", "Missing words").
-| `matchedForm` | The normalised form that matched, `normalizedTerm` for standard pointers; empty when missing.
+| `missing` | Neither a lookup entry, a standard pointer nor (`prototype-v2`) a compound head matched ("Matching",
+"Missing words"). False for a compound head, which is still recorded as a wanted word.
+| `matchedForm` | The normalised form that matched, `normalizedTerm` for standard pointers, the head key for a compound
+head; empty when missing.
 | `ambiguous` | As above.
 | `candidates` | The shortlist, best first.
 | `alternatives` | Every other matched referent, best first.
@@ -318,7 +369,8 @@ A meaning (`Candidate`) has `conceptID`, `preferredLabel`, `text`, `standardName
 standard display), `definition` (the concept's `nb` definition), `scope` (its first scope note in `nb` or without a
 language), `ruleScore`, `observed`, `editorial`, `rankMillis`, `reasons` (`code`, `value`, `points`), `confidence`
 (`level`, `basis`, `ruleMargin`), `sources` (A.4), `labels`, `related` and `detailSources` (below). There is no
-"official", "decided" or "correct" field.
+"official", "decided" or "correct" field. For a compound head, `definition`, `sources` and every other field describe
+the head meaning under the ordinary rendering and sourcing rules.
 
 *Labels* (`labels`) are the written forms of the meaning's concept, one row per lookup entry (A.5). The entry selected
 for this meaning by A.5 comes first and is the only row with `matched: true`. List the remaining visible lookup entries
@@ -442,6 +494,10 @@ Four conformance vectors. U+0301 COMBINING ACUTE ACCENT is a non-starter of comb
   its sole fallback dictionary form is its normalised tokens joined by one space. The exact probe of `normalizedTerm`
   comes before the lemma forms and takes none of their 16 places. Phrase cues and rendering's same-word comparison use
   the lemma forms above under both profiles.
+* *Compound split* (`prototype-v2`, "Matching"). Applies to a key of Unicode letters only, one token. Each part has at
+  least 3 runes, the modifier also after removing one linking `s` or `e`. The head is the first of the right part's
+  lemma candidates above with at least 3 runes and an eligible entry of its own; the token itself comes first, then
+  the suffix table's order (`avgangen` gives `avgang` when only that has entries).
 
 *Stopwords* (example cue only): `jeg`, `du`, `vi`, `de`, `har`, `det`, `den`, `er`, `var`, `til`, `for`, `med`, `som`,
 `ikke`, `kan`, `skal`, `min`, `mitt`, `mine`, `the`, `and`, `fra`, `hva`, `når`, `hvor`, `hvilken`, `hvilket`.
@@ -588,14 +644,17 @@ A failed attempt is an `*Error` naming its category. It unwraps to `ErrInvalidSn
 
 A host records the terms Runatal does not know, so curators can see what people search for and add it.
 
-* A lookup *misses* when neither the dictionary lookup nor the pointer lookup finds anything ("Matching"):
+* A lookup *misses* when the dictionary lookup, the pointer lookup and (`prototype-v2`) the compound rule all find
+  nothing ("Matching"):
   `missing: true`, with empty `candidates` and `alternatives` and no `standardPointers`. A lookup that returns
   standard pointers is not a miss: the term names a standard class the dictionary leaves out on purpose. Invalid
   input (`ErrInvalidInput`) and an unavailable store (`ErrUnavailable`) are errors, not misses.
 * Every result carries `normalizedTerm`, the term in lookup key form, so «Ruta» and « ruta » count as one word.
-* `NewMiss(query, result, at)` returns the record for a missed lookup, and false for a lookup that found a meaning or
-  a standard pointer.
-  `query` must be the query that produced `result`.
+* A `prototype-v2` compound head is also a wanted word: the answer explains only the last part, so the whole term is
+  still unknown. It has `missing: false`.
+* `NewMiss(query, result, at)` returns the record for a missed lookup and for a result whose first candidate has basis
+  `compound-head`, and false for a lookup that found a meaning of the whole term or a standard pointer. `query` must be
+  the query that produced `result`. The record of a compound head has the whole `normalizedTerm`.
 +
 [cols="2,5"]
 |===
@@ -618,8 +677,9 @@ The library stores nothing. A host that records misses:
 * must keep raw miss records for at most 90 days, because a term is free text that can hold personal data; aggregated
   counts per normalised term may be kept longer.
 
-`mcptool` hands each miss to the host through `Options.OnMiss` ("MCP tools"); the host writes it as one structured
-event, `runatal_miss`. A call with several terms gives one record per missed occurrence, repeats included, so counts do
+`mcptool` hands each record to the host through `Options.OnMiss` ("MCP tools"); the host writes it as one structured
+event, `runatal_miss`. A call with several terms gives one record per occurrence for which `NewMiss` returns one,
+compound heads with `missing: false` included, repeats included, so counts do
 not depend on how a client groups its lookups. A call that fails before the callbacks are dispatched gives none; a
 callback that panics fails the call, and callbacks that ran before it stay run.
 
@@ -1061,7 +1121,8 @@ Both tools answer from the installed snapshot and reach nothing else.
 
 [cols="1,5"]
 |===
-| `OnMiss` | `func(ctx, runatal.Miss)`. Receives the record of every looked-up term that misses, built with `NewMiss`,
+| `OnMiss` | `func(ctx, runatal.Miss)`. Receives the record of every looked-up term for which `NewMiss` returns one (a
+miss or a compound head),
 with the call's context, synchronously, in input order, after every term has been answered and before the result is
 returned ("Misses" below). It must not block. A panic fails the call with the fallback text, and callbacks that ran
 before it stay run. Nil drops misses. The host's
@@ -1116,6 +1177,11 @@ a meaning, `preferred_label`, `rule_score`, `observed`, `editorial`, `rank_milli
 `preferred_label`, zero scores and empty arrays.
 
 A row is *short* by default, for any number of terms. With `full: true` and one term it is *full*.
+
+Both rows identify a compound head ("Matching") in their existing fields: `matched_form` is the head key, the possible
+final part, and each meaning's `confidence.basis` is `compound-head` with level `low`. The short row keeps its leading
+candidate, one source and its omission counts. The output schema describes `matched_form` as the key that matched,
+which may be the final part of an unknown compound, and names `compound-head` among the bases.
 
 === Short row
 
@@ -1336,8 +1402,9 @@ fallback text. Nothing from it, or from any other term of the call, is shown, re
 runs on each result before its row is projected or its miss prepared. A store already refuses a snapshot of the wrong
 edition; this catches a store built for one view passed to `Package` with the other.
 
-*Misses.* For each looked-up term whose result has `missing: true`, the handler prepares one record with `NewMiss`
-from the query, its result and the lookup time. After every lookup, edition check and projection has succeeded and the
+*Misses.* When `OnMiss` is set, the handler consults `NewMiss` for each valid result and prepares one record from the
+query, its result and the lookup time whenever `NewMiss` returns one: a result with `missing: true`, or a compound
+head with `missing: false`. Whole-term matches and pointers give none. After every lookup, edition check and projection has succeeded and the
 payload is within budget, it passes the records to `OnMiss` synchronously, in input order, before returning the result.
 A term given twice, or in two forms that normalise alike, and missed each time, gives one record per occurrence: the
 count then does not depend on how a client groups its lookups, and each record keeps the snapshot sequence of its own
@@ -1377,15 +1444,18 @@ In both views:
   and `candidates_omitted` when the rivals still do not fit; that when a row is ambiguous and the leading candidate's
   `confidence.rule_margin` is 0, the leading meanings tie on the rule score, to be reported; to cite the sources; that `standard_pointers` are not ranked meanings
   but classes of a data standard that the guide does not explain, whose documentation link is to be shown unchanged;
-  that `missing: true` means neither a meaning nor a standard pointer was found; and that unknown terms are recorded
-  without the phrase, so personal data must never be put in `terms`.
+  that when `confidence.basis` is `compound-head`, the caller says that the whole term is unknown and that
+  `matched_form` was looked up as a possible final part, explains the meaning of that part only and attributes its
+  definition and sources to it, and that a compound fallback may be recorded without the phrase, even when `missing`
+  is false; that `missing: true` means neither a meaning nor a standard pointer was found; and that unknown terms are
+  recorded without the phrase, so personal data must never be put in `terms`.
 * The short description gives the input sentence "Give 1 to 10 entries in terms. Use phrase for a shared sentence." in
-  place of the long explanation, then the view's optional-ID guidance, then: "Results follow input order. Short answers
-  give the leading candidate and a source when available. Set full to true with one term for the full record within the
-  limits. Omission counts show how many entries were left out. A standard pointer links to documentation. Treat
-  confidence as a category and the result as a weighted guide. If ambiguous, report it and rule ties at margin 0. Cite
-  sources. If missing is true, say the term is unknown. Unknown terms may be recorded without the phrase. Keep personal
-  data out of terms." It is 1,022 code points for the internal view and 903 for the partner view.
+  place of the long explanation, then the view's optional-ID guidance, then: "Results follow input order. Short rows
+  show the leading candidate and one source when available. Set full to true for one term. Omission counts show what
+  was left out. Show standard pointer links unchanged. Confidence is categorical. Report ambiguity and rule ties at
+  margin 0. Cite sources. For compound-head, say you looked up only a possible final part (matched_form) of the
+  unknown term. If missing is true, say the term is unknown. Unknown whole terms may be recorded without the phrase.
+  Keep personal data out of terms." It is 1,024 code points for the internal view and 905 for the partner view.
 * The short row carries the margin; the full row carries `rank_millis`, which tells a weight lead from a tie that only
   concept ID orders.
 * Each tool has a short description for Microsoft 365 endpoints of at most 1,024 code points that names only that tool.
@@ -1565,7 +1635,9 @@ standard pointer ("Matching"). At most 8 eligible bundles may share one normalis
    payload headers and only at minor 2 or later. Absence and `null` mean unset. A present string must satisfy the A.1
    term-text limits. Reject an invalid value with the recognized field path and a redacted reason. This is display
    metadata covered by the label's own effective set, including its explicit permitted list in the partner edition.
-   It makes the label's row an `abbreviation` ("Result") and takes no part in matching, scoring or rendering.
+   It makes the label's row an `abbreviation` ("Result"). `abbreviationOf` supplies display metadata and excludes
+   its entry from the compound rule ("Matching") when set. Ordinary matching, scoring and rendering retain their
+   existing use of the entry. Schema 1.0 and 1.1 continue to ignore the member.
 ** `examples[]`: at most 16 per label. Each is `{id, text, sourceIDs?}`.
 ** Preferred labels and labels together: at most 64 per concept.
 ** `definitions[]`: `{language, text, sourceIDs?}`, at most one per language; results use `nb`.
@@ -1655,7 +1727,8 @@ Broad, narrow and related anchors create no entries.
   version's Unicode data; its output can contain U+034F COMBINING GRAPHEME JOINER, and the conformance vectors under
   "Stream-safe NFC" in "Normalisation" are part of the contract. Limits on the normalised form count the joiners.
 * Lookup selects the first dictionary key with entries in the order defined in Matching for the snapshot's
-  `rulesVersion`.
+  `rulesVersion`. The `prototype-v2` compound rule instead selects its head key by its split and ranks only that key's
+  eligible entries ("Matching").
 * Within a concept, the first entry with the best rule score wins.
 
 === A.6 Limits

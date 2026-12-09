@@ -155,15 +155,18 @@ type Query struct {
 
 // Result is the outcome of a lookup. It never states a definitive meaning: Candidates is the plausible shortlist,
 // best first, and Alternatives holds every other matched referent. A term that only names a documented standard
-// class the dictionary leaves out gives StandardPointers instead, with empty lists. A valid term with neither gives
-// empty lists and Ambiguous false, with Missing true.
+// class the dictionary leaves out gives StandardPointers instead, with empty lists. A valid term with no dictionary
+// match, no standard pointer and (prototype-v2) no compound head gives empty lists and Ambiguous false, with Missing
+// true.
 type Result struct {
 	// NormalizedTerm is the term in lookup key form (NFC, case-folded, whitespace collapsed). Hosts use it to
 	// group misses: «Ruta» and « ruta » give the same key.
 	NormalizedTerm string `json:"normalizedTerm"`
-	// Missing is true when neither the dictionary lookup nor the standard pointer lookup found a match: the term is
-	// a candidate for the dictionary. Hosts record it with NewMiss.
-	Missing      bool        `json:"missing"`
+	// Missing is true when the dictionary lookup, the standard pointer lookup and (prototype-v2) the compound head
+	// all found no match: the term is a candidate for the dictionary. Hosts record it with NewMiss, which also records a compound-head answer.
+	Missing bool `json:"missing"`
+	// MatchedForm is the normalised form that matched: for meanings with basis compound-head, the compound's last
+	// part.
 	MatchedForm  string      `json:"matchedForm"`
 	Ambiguous    bool        `json:"ambiguous"`
 	Candidates   []Candidate `json:"candidates"`
@@ -289,6 +292,7 @@ const (
 	BasisMarginWithCue ConfidenceBasis = "margin-with-cue"    // clear rule lead supported by an example or context: high
 	BasisMarginNoCue   ConfidenceBasis = "margin-without-cue" // clear rule lead without such a cue: medium
 	BasisAlternative   ConfidenceBasis = "alternative"        // outside the shortlist: low
+	BasisCompoundHead  ConfidenceBasis = "compound-head"      // prototype-v2: a meaning of an unknown compound's last part: low
 )
 
 // Confidence is a candidate's categorical confidence with its basis and rule margin: the candidate's rule score

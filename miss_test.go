@@ -2,6 +2,7 @@ package runatal
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -206,5 +207,23 @@ func TestStandardPointerNeedsWeakAnchor(t *testing.T) {
 		if err != nil || res.Missing == pointer || (len(res.StandardPointers) == 1) != pointer || len(res.Candidates) != 0 {
 			t.Errorf("%s anchor: %v, %+v; want pointer %v", kind, err, res, pointer)
 		}
+	}
+}
+
+// TestNewMissCompoundHead: a compound fallback (missing false, basis compound-head) is still a wanted word: one record
+// of the whole normalised term with the snapshot and nothing else.
+func TestNewMissCompoundHead(t *testing.T) {
+	e := mustCompound(t, "prototype-v2")
+	q := Query{Term: " Togavgang ", Phrase: "når går togavgang fra hytta", Sender: "passenger", Contexts: []string{"mode-rail"}}
+	r, err := e.Lookup(q)
+	if err != nil || r.Missing || r.MatchedForm != "avgang" {
+		t.Fatalf("%v, %+v", err, r)
+	}
+	at := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	m, ok := NewMiss(q, r, at)
+	want := Miss{At: at, NormalizedTerm: "togavgang", Sender: "passenger", Recipient: "passenger", Contexts: []string{"mode-rail"},
+		Edition: EditionInternal, Sequence: 7, NormalizationVersion: "nfc-casefold-v1"}
+	if !ok || !reflect.DeepEqual(m, want) {
+		t.Fatalf("NewMiss = %+v, %v; want %+v", m, ok, want)
 	}
 }

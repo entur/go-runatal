@@ -42,7 +42,9 @@ const (
 		"for the same meaning: on the newer rules a hidden form is not shown just because it matched, and it is never a label row; it can still appear where it is also the preferred form. Older snapshots can show it in parentheses. For a deprecated match, use preferred_label (full) or text (short). " +
 		"Cite the sources. standard_pointers, when present, are not ranked " +
 		"meanings: the term is a class in a public transport data standard that the guide does not explain, so name the standard and show its " +
-		"documentation link unchanged. missing: true means the guide knows neither a meaning nor a standard pointer for the term: say so instead " +
+		"documentation link unchanged. When confidence.basis is compound-head, say that the whole term is unknown and that matched_form was " +
+		"looked up as a possible final part. Explain the meaning of that part only and attribute its definition and sources to it. A compound " +
+		"fallback may be recorded without the phrase, even when missing is false. missing: true means the guide knows neither a meaning nor a standard pointer for the term: say so instead " +
 		"of guessing. Unknown terms are recorded without the phrase so that they can be added, so never put personal data in terms."
 )
 
@@ -58,10 +60,11 @@ const (
 		"word or abbreviation used at Entur that you are unsure of, before you explain or act on it. Give 1 to 10 entries in terms. Use phrase for a shared sentence. " +
 		"sender, recipient and contexts are optional IDs the guide knows; leave them empty unless you know them. " + shortGuide
 
-	shortGuide = "Results follow input order. Short answers give the leading candidate and a source when available. Set full to true with one " +
-		"term for the full record within the limits. Omission counts show how many entries were left out. A standard pointer links to " +
-		"documentation. Treat confidence as a category and the result as a weighted guide. If ambiguous, report it and rule ties at margin 0. Cite sources. If " +
-		"missing is true, say the term is unknown. Unknown terms may be recorded without the phrase. Keep personal data out of terms."
+	shortGuide = "Results follow input order. Short rows show the leading candidate and one source when available. Set full to true for one " +
+		"term. Omission counts show what was left out. Show standard pointer links unchanged. Confidence is categorical. Report ambiguity " +
+		"and rule ties at margin 0. Cite sources. For compound-head, say you looked up only a possible final part (matched_form) of the " +
+		"unknown term. If missing is true, say the term is unknown. Unknown whole terms may be recorded without the phrase. Keep personal " +
+		"data out of terms."
 )
 
 // Failure literals. The kit selects one by error class and never renders an error.

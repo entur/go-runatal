@@ -476,3 +476,50 @@ func TestRuleTie(t *testing.T) {
 		}
 	}
 }
+
+// TestCompoundHeadRanking: the head of togrute is rute, an admitted label of linje (mode-bus) and of tur (mode-rail),
+// ranked with the original query; every meaning is low with basis compound-head and its ordinary margin. Without a
+// context both score 2: ambiguous, margins 0. With mode-bus linje scores 2 + 2 = 4 and tur 2 - 2 = 0: margins +4 and -4.
+func TestCompoundHeadRanking(t *testing.T) {
+	p := withRules(testPayload(), "prototype-v2")
+	p["concepts"] = append(concepts(p), conceptWith("tog", "tog"),
+		conceptWith("linje", "linje", labelOf("linje-rute", "rute", obj{"contexts": arr{"mode-bus"}})),
+		conceptWith("tur", "tur", labelOf("tur-rute", "rute", obj{"contexts": arr{"mode-rail"}})))
+	e := mustLoad(t, p)
+	type meaning struct {
+		id, text string
+		score    int
+		margin   int
+	}
+	for _, tc := range []struct {
+		contexts                 []string
+		ambiguous                bool
+		candidates, alternatives []meaning
+	}{
+		{nil, true, []meaning{{"linje", "Linje (rute)", 2, 0}, {"tur", "Tur (rute)", 2, 0}}, nil},
+		{[]string{"mode-bus"}, false, []meaning{{"linje", "Linje (rute)", 4, 4}}, []meaning{{"tur", "Tur (rute)", 0, -4}}},
+	} {
+		res, err := e.Lookup(Query{Term: "togrute", Contexts: tc.contexts})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Missing || res.NormalizedTerm != "togrute" || res.MatchedForm != "rute" || res.Ambiguous != tc.ambiguous {
+			t.Errorf("%v: %+v", tc.contexts, res)
+		}
+		check := func(list string, got []Candidate, want []meaning) {
+			if len(got) != len(want) {
+				t.Fatalf("%v %s: %v, want %v", tc.contexts, list, ids(got), want)
+			}
+			for i, w := range want {
+				c := got[i]
+				if c.ConceptID != w.id || c.Text != w.text || c.RuleScore != w.score ||
+					c.Confidence != (Confidence{ConfidenceLow, BasisCompoundHead, w.margin}) || !slices.Equal(sourceIDs(c), []string{"src-a"}) {
+					t.Errorf("%v %s %d: %s %q score %d %+v sources %v; want %+v", tc.contexts, list, i, c.ConceptID, c.Text,
+						c.RuleScore, c.Confidence, sourceIDs(c), w)
+				}
+			}
+		}
+		check("candidates", res.Candidates, tc.candidates)
+		check("alternatives", res.Alternatives, tc.alternatives)
+	}
+}
