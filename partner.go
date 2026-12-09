@@ -12,8 +12,8 @@ import "fmt"
 //     denies. Every catalog source must be permitted: a partner artifact carries no other source records.
 //   - Every fact carries its own nonempty sourceIDs, all naming permitted catalog sources. Nothing inherits: an
 //     omitted list is an error. The facts are concepts (their backing), preferred labels, alternative and hidden
-//     labels (their status, perspectives and contexts included), examples, definitions, scope notes, anchor
-//     associations, relation edges, standard content bundles and weight records, and the description of a
+//     labels (their status, abbreviationOf, perspectives and contexts included), examples, definitions, scope notes,
+//     anchor associations, relation edges, standard content bundles and weight records, and the description of a
 //     perspective, context or scheme when it has one.
 //   - A relation's target is a concept in the payload, and so is itself fully checked.
 //

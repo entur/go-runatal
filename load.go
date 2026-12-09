@@ -310,6 +310,7 @@ func (b *builder) contexts(w *wirePayload) error {
 			return at(err, "contexts[%d]", i)
 		}
 		b.e.contexts[id] = len(b.e.contexts)
+		b.e.contextIDs = append(b.e.contextIDs, id)
 	}
 	return nil
 }
@@ -431,7 +432,7 @@ func (b *builder) concepts(w *wirePayload) error {
 // derived from all exact and then all close anchors (the prototype-v1 index order).
 func (b *builder) concept(wc *wireConcept) error {
 	ci := len(b.e.concepts)
-	c := concept{id: wc.ID}
+	c := concept{id: wc.ID, firstEntry: len(b.e.entries)}
 	scheme, ok := b.schemeIdx[wc.Scheme]
 	if !ok {
 		return at(errUnknownID, "scheme")
@@ -481,7 +482,7 @@ func (b *builder) concept(wc *wireConcept) error {
 		if i == 0 {
 			c.prefFallback, c.prefFallbackSources = p.Form, ps
 		}
-		if err := b.addEntry(key, entry{id: p.ID, concept: ci, form: p.Form, status: statusPref, sources: ps}); err != nil {
+		if err := b.addEntry(key, entry{id: p.ID, concept: ci, form: p.Form, language: p.Language, status: statusPref, sources: ps}); err != nil {
 			return at(err, "preferredLabels[%d]", i)
 		}
 		keys[key] = struct{}{}
@@ -509,7 +510,8 @@ func (b *builder) concept(wc *wireConcept) error {
 	if err := b.anchors(wc, ci, &c, keys); err != nil {
 		return err
 	}
-	if err := b.relations(wc); err != nil {
+	c.endEntry = len(b.e.entries)
+	if c.related, err = b.relations(wc); err != nil {
 		return err
 	}
 	b.e.concepts = append(b.e.concepts, c)
@@ -539,6 +541,15 @@ func (b *builder) label(l *wireLabel, ci int, conceptSources []int) (labelFacts,
 			return labelFacts{}, at(err, "language")
 		}
 		rl.language = *l.Language
+	}
+	var abbreviationOf string
+	if b.e.meta.SchemaMinor >= 2 && len(l.AbbreviationOf) > 0 && l.AbbreviationOf.Kind() != 'n' {
+		if l.AbbreviationOf.Kind() != '"' || json.Unmarshal(l.AbbreviationOf, &abbreviationOf) != nil {
+			return labelFacts{}, at(errNotString, "abbreviationOf")
+		}
+		if _, _, err := termLimits().prepare(abbreviationOf); err != nil {
+			return labelFacts{}, at(err, "abbreviationOf")
+		}
 	}
 	switch l.Kind {
 	case "alternative":
@@ -591,12 +602,12 @@ func (b *builder) label(l *wireLabel, ci int, conceptSources []int) (labelFacts,
 			return labelFacts{}, at(err, "examples[%d].sourceIDs", j)
 		}
 		shape := shapeExample(toks)
-		shape.sources = xs
+		shape.text, shape.sources = x.Text, xs
 		shapes = append(shapes, shape)
 	}
 	en := entry{
-		id: l.ID, concept: ci, form: l.Form, hidden: rl.hidden, status: status,
-		by: rl.by, ctx: rl.ctx, examples: shapes, sources: rl.sources,
+		id: l.ID, concept: ci, form: l.Form, language: rl.language, hidden: rl.hidden, status: status,
+		by: rl.by, ctx: rl.ctx, examples: shapes, abbreviationOf: abbreviationOf, sources: rl.sources,
 	}
 	return labelFacts{key, rl, en}, nil
 }
@@ -687,7 +698,7 @@ func (b *builder) anchors(wc *wireConcept, ci int, c *concept, keys map[string]s
 	}
 	for _, s := range all {
 		s.rec.anchored = true
-		for _, f := range []struct{ field, form string }{{"name", s.rec.ref.Name}, {"english", s.rec.english}} {
+		for _, f := range []struct{ field, form, language string }{{"name", s.rec.ref.Name, ""}, {"english", s.rec.english, "en"}} {
 			if f.form == "" {
 				continue
 			}
@@ -696,7 +707,7 @@ func (b *builder) anchors(wc *wireConcept, ci int, c *concept, keys map[string]s
 				continue
 			}
 			en := entry{
-				id: derivedEntryID(c.id, s.id, f.field), concept: ci, form: f.form, status: statusStandard,
+				id: derivedEntryID(c.id, s.id, f.field), concept: ci, form: f.form, language: f.language, status: statusStandard,
 				by: b.stdVocab, sources: s.sources, standardSources: s.rec.sources,
 			}
 			if err := b.addEntry(key, en); err != nil {
@@ -708,29 +719,37 @@ func (b *builder) anchors(wc *wireConcept, ci int, c *concept, keys map[string]s
 	return nil
 }
 
-func (b *builder) relations(wc *wireConcept) error {
+// relations validates a concept's relations and returns the sourced ones in array order. A relation never inherits:
+// an internal relation without its own list loads and is not kept.
+func (b *builder) relations(wc *wireConcept) ([]relation, error) {
+	var out []relation
 	seen := map[string]struct{}{}
 	for i := range wc.Relations {
 		r := &wc.Relations[i]
 		if r.Kind != "broader" && r.Kind != "related" {
-			return at(errUnknownValue, "relations[%d].kind", i)
+			return nil, at(errUnknownValue, "relations[%d].kind", i)
 		}
-		if _, ok := b.conceptIdx[r.TargetID]; !ok {
-			return at(errUnknownID, "relations[%d].targetID", i)
+		target, ok := b.conceptIdx[r.TargetID]
+		if !ok {
+			return nil, at(errUnknownID, "relations[%d].targetID", i)
 		}
 		if r.TargetID == wc.ID {
-			return at(errors.New("names its own concept"), "relations[%d].targetID", i)
+			return nil, at(errors.New("names its own concept"), "relations[%d].targetID", i)
 		}
 		k := r.Kind + " " + r.TargetID
 		if _, dup := seen[k]; dup {
-			return at(errors.New("repeats an earlier relation"), "relations[%d]", i)
+			return nil, at(errors.New("repeats an earlier relation"), "relations[%d]", i)
 		}
 		seen[k] = struct{}{}
-		if _, err := b.resolve(r.SourceIDs, nil, false); err != nil {
-			return at(err, "relations[%d].sourceIDs", i)
+		src, err := b.resolve(r.SourceIDs, nil, false)
+		if err != nil {
+			return nil, at(err, "relations[%d].sourceIDs", i)
+		}
+		if len(src) > 0 {
+			out = append(out, relation{kind: r.Kind, target: target, sources: src})
 		}
 	}
-	return nil
+	return out, nil
 }
 
 func (b *builder) weights(w *wirePayload) error {

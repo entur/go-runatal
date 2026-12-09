@@ -100,7 +100,7 @@ func (m *Manifest) validate() error {
 	return nil
 }
 
-// checkVersion rejects an unknown schema major or any required capability (schema 1.1 defines none).
+// checkVersion rejects an unknown schema major or any required capability (schema 1.2 defines none).
 func checkVersion(major, minor int, capabilities []string) error {
 	if major != supportedSchemaMajor {
 		return fmt.Errorf("%w: schema major is not %d", ErrUnsupportedVersion, supportedSchemaMajor)
@@ -109,7 +109,7 @@ func checkVersion(major, minor int, capabilities []string) error {
 		return fmt.Errorf("%w: negative schema minor", ErrInvalidSnapshot)
 	}
 	if len(capabilities) > 0 {
-		return fmt.Errorf("%w: %d required capabilities; schema 1.1 defines none", ErrUnsupportedVersion, len(capabilities))
+		return fmt.Errorf("%w: %d required capabilities; schema 1.2 defines none", ErrUnsupportedVersion, len(capabilities))
 	}
 	return nil
 }

@@ -218,6 +218,15 @@
           ]
         }
       ],
+      "relations": [
+        {
+          "kind": "related",
+          "sourceIDs": [
+            "transmodel"
+          ],
+          "targetID": "stop-place"
+        }
+      ],
       "renderingMode": "preferredTerm",
       "scheme": "pt",
       "sourceIDs": [
@@ -252,6 +261,18 @@
           "language": "nb",
           "sourceIDs": [
             "entur-partner-docs"
+          ]
+        },
+        {
+          "abbreviationOf": "ServiceJourney",
+          "form": "SJ",
+          "id": "sj-abbr",
+          "kind": "alternative",
+          "perspectives": [
+            "developer"
+          ],
+          "sourceIDs": [
+            "entur-glossary"
           ]
         }
       ],
@@ -364,7 +385,7 @@
   "requiredCapabilities": [],
   "rulesVersion": "prototype-v1",
   "schemaMajor": 1,
-  "schemaMinor": 1,
+  "schemaMinor": 2,
   "schemes": [
     {
       "description": "Kollektivtransport.",

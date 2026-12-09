@@ -202,6 +202,15 @@
           "language": "nb"
         }
       ],
+      "relations": [
+        {
+          "kind": "related",
+          "sourceIDs": [
+            "example-glossary"
+          ],
+          "targetID": "service-journey"
+        }
+      ],
       "renderingMode": "preferredTerm",
       "scheme": "pt",
       "sourceIDs": [
@@ -264,6 +273,15 @@
           ]
         }
       ],
+      "relations": [
+        {
+          "kind": "related",
+          "sourceIDs": [
+            "transmodel"
+          ],
+          "targetID": "dated-service-journey"
+        }
+      ],
       "renderingMode": "standardTerm",
       "scheme": "pt",
       "sourceIDs": [
@@ -301,6 +319,7 @@
           ]
         },
         {
+          "abbreviationOf": "DatedServiceJourney",
           "form": "DSJ",
           "id": "dsj-abbr",
           "kind": "alternative",
@@ -391,6 +410,22 @@
           "form": "erstatningsavgang",
           "id": "rj-nb",
           "language": "nb"
+        }
+      ],
+      "relations": [
+        {
+          "kind": "broader",
+          "sourceIDs": [
+            "example-internal-notes"
+          ],
+          "targetID": "service-journey"
+        },
+        {
+          "kind": "related",
+          "sourceIDs": [
+            "transmodel"
+          ],
+          "targetID": "service-journey"
         }
       ],
       "renderingMode": "preferredTerm",
@@ -597,7 +632,7 @@
   "requiredCapabilities": [],
   "rulesVersion": "prototype-v1",
   "schemaMajor": 1,
-  "schemaMinor": 1,
+  "schemaMinor": 2,
   "schemes": [
     {
       "description": "Kollektivtransport: steder, linjer og avganger.",

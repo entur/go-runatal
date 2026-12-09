@@ -14,6 +14,7 @@ type Engine struct {
 	perspectiveIDs []string       // index -> perspective ID
 	standardTerm   []bool         // per perspective: addressWith standardTerm
 	contexts       map[string]int // context ID -> index
+	contextIDs     []string       // index -> context ID
 	concepts       []concept
 	conceptIdx     map[string]int // concept ID -> concepts index, the complete set
 	entries        []entry
@@ -37,6 +38,15 @@ type concept struct {
 	definition                         note          // Bokmål definition
 	scope                              note          // first scope note in Bokmål or without a language
 	sources                            []int         // the concept's own (required) sources
+	firstEntry, endEntry               int           // the concept's lookup entries, entries[firstEntry:endEntry] in A.5 order
+	related                            []relation    // the sourced relations, in array order
+}
+
+// relation is a sourced broader or related edge. target is a concepts index; it may name a later concept.
+type relation struct {
+	kind    string
+	target  int
+	sources []int // the edge's own sources
 }
 
 // renderLabel is an alternative or hidden label as the recipient-specific preferred form selection reads it.
@@ -71,16 +81,19 @@ type note struct {
 
 // entry is one lookup entry: a preferred label, an alternative or hidden label, or a derived standard name.
 type entry struct {
-	id        string
-	concept   int
-	form      string // display form as stored
-	hidden    bool
-	status    ruleStatus
-	by        []int // sorted perspective indexes
-	ctx       []int // sorted context indexes
-	examples  []exampleShape
-	observed  int
-	editorial int
+	id       string
+	concept  int
+	form     string // display form as stored
+	language string // "" when absent; "en" for a derived English name
+	hidden   bool
+	status   ruleStatus
+	by       []int // sorted perspective indexes
+	ctx      []int // sorted context indexes
+	examples []exampleShape
+	// abbreviationOf is the written-out form of an abbreviation (schema 1.2), "" when unset.
+	abbreviationOf string
+	observed       int
+	editorial      int
 	// Dependencies, as shared interned sets (see builder.intern); lookups union them per candidate. sources is the
 	// entry's effective set: the label's own or inherited sources, or for a derived entry the anchor association's.
 	sources         []int
@@ -91,6 +104,7 @@ type entry struct {
 // exampleShape is a stored example prepared for the example cue: whether it has a number-shaped token, and its
 // distinct non-number tokens longer than overlapMinRunes runes that are not stopwords.
 type exampleShape struct {
+	text      string
 	hasNumber bool
 	words     []string
 	sources   []int // the example's effective sources
@@ -175,7 +189,8 @@ type StandardPointer struct {
 	Sources  []Source `json:"sources"`
 }
 
-// Candidate is one suggested meaning.
+// Candidate is one suggested meaning. Sources backs every field but Labels and Related; DetailSources holds the
+// further sources those two need, so the union of both lists backs every fact of the candidate.
 type Candidate struct {
 	ConceptID      string     `json:"conceptID"`
 	PreferredLabel string     `json:"preferredLabel"` // the recipient- and context-specific preferred form
@@ -191,6 +206,47 @@ type Candidate struct {
 	Reasons        []Reason   `json:"reasons"`
 	Confidence     Confidence `json:"confidence"`
 	Sources        []Source   `json:"sources"`
+	// Labels are the concept's written forms: the entry selected for this meaning first, the only one with Matched,
+	// then the other visible lookup entries in index order (preferred labels, labels, derived standard names).
+	Labels []Label `json:"labels"`
+	// Related are the concept's sourced outgoing broader and related relations, one hop, in array order.
+	Related []Related `json:"related"`
+	// DetailSources are the sources behind Labels and Related that are not in Sources, ordered by ID.
+	DetailSources []Source `json:"detailSources"`
+}
+
+// LabelType says what kind of written form a label is, when the snapshot says so.
+type LabelType string
+
+// Label types. A curated label without abbreviationOf has no type: schema 1 does not say whether it is a synonym or
+// a translation.
+const (
+	LabelStandardName LabelType = "standard-name" // the name of the concept's standard class
+	LabelTranslation  LabelType = "translation"   // the English name of the concept's standard class
+	LabelAbbreviation LabelType = "abbreviation"  // AbbreviationOf is the written-out form
+)
+
+// Label is one written form of a meaning. A hidden label is listed only when it is the matched one, and then with
+// Matched, Form, Language and Status only.
+type Label struct {
+	Matched        bool      `json:"matched,omitempty"`
+	Form           string    `json:"form"`
+	Language       string    `json:"language,omitempty"`
+	Status         string    `json:"status"` // the stored status: pref, preferred, admitted, deprecated, hidden or standard
+	Type           LabelType `json:"type,omitempty"`
+	AbbreviationOf string    `json:"abbreviationOf,omitempty"`
+	Perspectives   []string  `json:"perspectives,omitempty"` // the perspectives that use the form, in snapshot order
+	Contexts       []string  `json:"contexts,omitempty"`     // the contexts it belongs to, in snapshot order
+	// Example is one stored example: on the matched label the one that gave the example cue, else the first.
+	Example string `json:"example,omitempty"`
+}
+
+// Related is a concept the meaning's concept relates to. Term is the target's Bokmål preferred label, else its first
+// preferred label, for every recipient.
+type Related struct {
+	Kind      string `json:"kind"` // broader or related
+	ConceptID string `json:"conceptID"`
+	Term      string `json:"term"`
 }
 
 // ReasonCode names one contribution to a rule score.

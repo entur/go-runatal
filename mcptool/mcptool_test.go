@@ -149,8 +149,8 @@ func TestPackage(t *testing.T) {
 						}
 						want := result{
 							NormalizedTerm: "rute", MatchedForm: "rute", Ambiguous: true,
-							Candidates:   []meaning{project1(rute().Candidates[0]), project1(rute().Candidates[1])},
-							Alternatives: []meaning{project1(rute().Alternatives[0])},
+							Candidates:   []meaning{projectCandidate(rute().Candidates[0]), projectCandidate(rute().Candidates[1])},
+							Alternatives: []meaning{projectAlternative(rute().Alternatives[0])},
 							Snapshot:     snapshot{Edition: string(ed), Sequence: 7, PublishedAt: "2026-11-30T05:00:00Z"},
 						}
 						if !equalJSON(t, got, want) {

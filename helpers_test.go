@@ -133,10 +133,16 @@ func ids(cs []Candidate) []string {
 // loadMinor1 loads p as a schema 1.1 internal payload.
 func loadMinor1(t testing.TB, p obj) (*Engine, error) {
 	t.Helper()
-	p["schemaMinor"] = 1
+	return loadMinor(t, p, 1)
+}
+
+// loadMinor loads p as a schema 1.minor internal payload.
+func loadMinor(t testing.TB, p obj, minor int) (*Engine, error) {
+	t.Helper()
+	p["schemaMinor"] = minor
 	body := marshal(t, p)
 	m := manifestFor(body)
-	m.SchemaMinor = 1
+	m.SchemaMinor = minor
 	return Load(bytes.NewReader(body), m, LoadOptions{View: InternalView})
 }
 

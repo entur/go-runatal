@@ -353,7 +353,78 @@ func (e *Engine) candidate(p *preparedQuery, s *sense, scratch *lookupScratch) C
 	if s.domain {
 		d.add(scratch.cueEvidence(c.scheme))
 	}
-	out.Sources = e.sourcesWith(scratch.union, &d)
+	var detail deps
+	out.Labels = e.labelRows(s, scratch, &detail)
+	out.Related = make([]Related, 0, len(c.related))
+	for _, r := range c.related {
+		t := &e.concepts[r.target]
+		out.Related = append(out.Related, Related{Kind: r.kind, ConceptID: t.id, Term: t.prefFallback})
+		detail.add(r.sources, t.sources, t.prefFallbackSources)
+	}
+	idx := scratch.union.collect(&d)
+	n := len(idx)
+	idx = scratch.union.collect(&detail)
+	out.Sources, out.DetailSources = e.sourcesAt(idx[:n]), e.sourcesAt(idx[n:])
+	scratch.union.reset()
+	return out
+}
+
+// labelRows lists the written forms of s's concept (doc/contract.adoc, "Result") and adds the sources of each row to
+// d: the selected entry first and matched, then the concept's other visible entries in index order. A hidden
+// selected entry shows only its marker, form, language and status. Derived rows share the lookup's copy of the
+// standard vocabulary perspective IDs.
+func (e *Engine) labelRows(s *sense, scratch *lookupScratch, d *deps) []Label {
+	c := &e.concepts[s.concept]
+	rows := make([]Label, 0, c.endEntry-c.firstEntry)
+	row := func(ei, example int) {
+		en := &e.entries[ei]
+		l := Label{Matched: ei == s.entry, Form: en.form, Language: en.language, Status: en.status.String()}
+		d.add(en.sources, en.standardSources)
+		if en.hidden {
+			rows = append(rows, l)
+			return
+		}
+		switch {
+		case en.status == statusStandard: // every derived entry has the standard vocabulary perspectives
+			l.Type = LabelStandardName
+			if en.language == "en" {
+				l.Type = LabelTranslation
+			}
+			if scratch.vocab == nil {
+				scratch.vocab = idsAt(en.by, e.perspectiveIDs)
+			}
+			l.Perspectives = scratch.vocab
+		case en.abbreviationOf != "":
+			l.Type, l.AbbreviationOf = LabelAbbreviation, en.abbreviationOf
+			fallthrough
+		default:
+			l.Perspectives = idsAt(en.by, e.perspectiveIDs)
+		}
+		l.Contexts = idsAt(en.ctx, e.contextIDs)
+		if example < len(en.examples) {
+			l.Example = en.examples[example].text
+			d.add(en.examples[example].sources)
+		}
+		rows = append(rows, l)
+	}
+	row(s.entry, max(s.example, 0))
+	for ei := c.firstEntry; ei < c.endEntry; ei++ {
+		if ei != s.entry && !e.entries[ei].hidden {
+			row(ei, 0)
+		}
+	}
+	return rows
+}
+
+// idsAt returns the IDs at the given indexes as a fresh list, nil when there are none.
+func idsAt(idx []int, ids []string) []string {
+	if len(idx) == 0 {
+		return nil
+	}
+	out := make([]string, len(idx))
+	for j, i := range idx {
+		out[j] = ids[i]
+	}
 	return out
 }
 
@@ -456,6 +527,7 @@ type lookupScratch struct {
 	union    *sourceUnion
 	cues     map[int]*deps
 	cueUnion map[int][]int
+	vocab    []string // the standard vocabulary perspective IDs, copied once and shared by the result's derived rows
 }
 
 func (e *Engine) newScratch(cues map[int]*deps) *lookupScratch {

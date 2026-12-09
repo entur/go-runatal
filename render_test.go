@@ -145,6 +145,51 @@ func TestResultsAreCopies(t *testing.T) {
 		r.StandardPointers[0].Sources[0].Title = "x"
 		r.StandardPointers[0] = StandardPointer{}
 	}
+
+	// Label rows, their ID lists (the derived rows' shared one among them), relations and detail sources. "rute"
+	// matches line and service-journey, whose rows include derived ones.
+	rute := Query{Term: "rute"}
+	want, err := e.Lookup(rute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		r, err := e.Lookup(rute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(marshal(t, r)) != string(marshal(t, want)) {
+			t.Fatalf("a mutation of an earlier result changed this one:\n got %s\nwant %s", marshal(t, r), marshal(t, want))
+		}
+		for i := range r.Candidates {
+			c := &r.Candidates[i]
+			for j := range c.Labels {
+				l := &c.Labels[j]
+				l.Form = "x"
+				for k := range l.Perspectives {
+					l.Perspectives[k] = "x"
+				}
+				for k := range l.Contexts {
+					l.Contexts[k] = "x"
+				}
+			}
+			for j := range c.Related {
+				c.Related[j].Term = "x"
+			}
+			for j := range c.DetailSources {
+				c.DetailSources[j].Title = "x"
+			}
+		}
+	}
+	var rows []Label
+	for _, c := range want.Candidates {
+		rows = append(rows, c.Labels...)
+	}
+	if c := want.Candidates[0]; len(c.Related) == 0 || len(c.DetailSources) == 0 ||
+		!slices.ContainsFunc(rows, func(l Label) bool { return l.Type == LabelStandardName && len(l.Perspectives) > 0 }) ||
+		!slices.ContainsFunc(rows, func(l Label) bool { return len(l.Contexts) > 0 }) {
+		t.Fatalf("result %+v: want a derived row with perspectives, a row with contexts, relations and detail sources", want)
+	}
 }
 
 // TestStandardVocabularyIndependentOfAddressWith checks that standardVocabulary (default false) only adds the
@@ -175,5 +220,128 @@ func TestStandardVocabularyIndependentOfAddressWith(t *testing.T) {
 			t.Errorf("%s: score %d, sender reason %v, text %q; want %d, %v, %q", tc.sender, c.RuleScore, hasSender, c.Text,
 				tc.score, tc.sender2, tc.text)
 		}
+	}
+}
+
+// TestLabelRows checks the written forms of two meanings of the internal fixture, derived by hand from A.5 and
+// internalFixture. dated-service-journey's entries are datert avgang (pref, nb), tognummer (admitted, nb), DSJ
+// (admitted, abbreviationOf DatedServiceJourney) and the names derived from std-dsj: DatedServiceJourney and the
+// English dated service journey, both said by the standard vocabulary perspective developer. The matched DSJ comes
+// first. quay's hidden NSR:Quay is listed only when it is matched, and then only with its marker, form and status;
+// quay's English name "quay" has the normalised form of its standard name, so no entry derives from it.
+func TestLabelRows(t *testing.T) {
+	e := mustInternal(t)
+	dev := []string{"developer"}
+	cases := []struct {
+		q       Query
+		concept string
+		want    []Label
+	}{
+		{Query{Term: "DSJ", Sender: "entur-internal"}, "dated-service-journey", []Label{
+			{Matched: true, Form: "DSJ", Status: "admitted", Type: LabelAbbreviation, AbbreviationOf: "DatedServiceJourney",
+				Perspectives: []string{"developer", "entur-internal"}},
+			{Form: "datert avgang", Language: "nb", Status: "pref"},
+			{Form: "tognummer", Language: "nb", Status: "admitted"},
+			{Form: "DatedServiceJourney", Status: "standard", Type: LabelStandardName, Perspectives: dev},
+			{Form: "dated service journey", Language: "en", Status: "standard", Type: LabelTranslation, Perspectives: dev},
+		}},
+		{Query{Term: "NSR:Quay"}, "quay", []Label{
+			{Matched: true, Form: "NSR:Quay", Status: "hidden"},
+			{Form: "plattform", Language: "nb", Status: "pref"},
+			{Form: "platform", Language: "en", Status: "pref"},
+			{Form: "kai", Language: "nb", Status: "preferred", Perspectives: []string{"passenger"}, Contexts: []string{"mode-water"}},
+			{Form: "spor", Language: "nb", Status: "preferred", Perspectives: []string{"passenger", "customer-service"},
+				Contexts: []string{"mode-rail"}, Example: "toget går fra spor 3"},
+			{Form: "Quay", Status: "standard", Type: LabelStandardName, Perspectives: dev},
+		}},
+	}
+	for _, tc := range cases {
+		c := candidateFor(t, e, tc.q, tc.concept)
+		if !slices.EqualFunc(c.Labels, tc.want, labelEqual) {
+			t.Errorf("%s: labels\n got %+v\nwant %+v", tc.q.Term, c.Labels, tc.want)
+		}
+	}
+}
+
+func labelEqual(a, b Label) bool {
+	return a.Matched == b.Matched && a.Form == b.Form && a.Language == b.Language && a.Status == b.Status &&
+		a.Type == b.Type && a.AbbreviationOf == b.AbbreviationOf && slices.Equal(a.Perspectives, b.Perspectives) &&
+		slices.Equal(a.Contexts, b.Contexts) && a.Example == b.Example
+}
+
+// TestLabelRowSelection: the selected entry is the matched row, also when another entry of the concept has the
+// same normalised form; the matched row shows the example that gave the cue, other rows their first example; a row
+// shows the stored status, not the one a sender downgraded. quay gets STOPP (deprecated) with two examples beside
+// its admitted stopp.
+func TestLabelRowSelection(t *testing.T) {
+	p := testPayload()
+	quay := conceptAt(p, 0)
+	quay["labels"] = append(quay["labels"].(arr), obj{"id": "quay-stopp-2", "form": "STOPP", "language": "nb",
+		"kind": "alternative", "status": "deprecated", "examples": arr{
+			obj{"id": "x-alpha", "text": "stopp alpha"}, obj{"id": "x-beta", "text": "stopp beta gamma"}}})
+	e := mustLoad(t, p)
+	spor := Label{Form: "spor", Language: "nb", Status: "preferred", Perspectives: []string{"passenger"},
+		Contexts: []string{"mode-rail"}, Example: "toget går fra spor 3"}
+	stopp := Label{Form: "stopp", Language: "nb", Status: "admitted"}
+	upper := Label{Form: "STOPP", Language: "nb", Status: "deprecated", Example: "stopp alpha"}
+	plattform := Label{Form: "plattform", Language: "nb", Status: "pref"}
+	derived := Label{Form: "Quay", Status: "standard", Type: LabelStandardName, Perspectives: []string{"developer"}}
+	matched := func(l Label) Label { l.Matched = true; return l }
+	cue := matched(upper)
+	cue.Example = "stopp beta gamma"
+	cases := []struct {
+		q    Query
+		want []Label
+	}{
+		// beta overlaps the second example: deprecated 2 + cue 1 beats stopp's 2.
+		{Query{Term: "stopp", Phrase: "beta"}, []Label{cue, plattform, spor, stopp, derived}},
+		// A tie (2 and 2): the first entry wins; STOPP shows its first example.
+		{Query{Term: "STOPP"}, []Label{matched(stopp), plattform, spor, upper, derived}},
+		// No cue (the phrase has no number): the first example. The developer is not in spor's perspectives, so spor
+		// scores as admitted, and its row keeps the stored preferred.
+		{Query{Term: "spor", Sender: "developer"}, []Label{matched(spor), plattform, stopp, upper, derived}},
+	}
+	for _, tc := range cases {
+		c := candidateFor(t, e, tc.q, "quay")
+		if !slices.EqualFunc(c.Labels, tc.want, labelEqual) {
+			t.Errorf("%+v: labels\n got %+v\nwant %+v", tc.q, c.Labels, tc.want)
+		}
+	}
+	if c := candidateFor(t, e, Query{Term: "spor", Sender: "developer"}, "quay"); c.Reasons[0] != status("admitted", 2) {
+		t.Errorf("reasons %v: want spor scored as admitted", c.Reasons)
+	}
+}
+
+// TestRelated: a meaning lists its concept's sourced relations, one hop, in array order, with the target's Bokmål
+// preferred label, else its first. Derived by hand from internalFixture: line's relation names a later concept;
+// service-journey and dated-service-journey name each other; replacement-journey has both kinds to one target;
+// quay's relation has no sources, so it loads and is not shown.
+func TestRelated(t *testing.T) {
+	e := mustInternal(t)
+	sj := func(kind string) Related { return Related{Kind: kind, ConceptID: "service-journey", Term: "avgang"} }
+	cases := []struct {
+		q       Query
+		concept string
+		want    []Related
+	}{
+		{Query{Term: "linje"}, "line", []Related{sj("related")}},
+		{Query{Term: "avgang"}, "service-journey", []Related{{Kind: "related", ConceptID: "dated-service-journey", Term: "datert avgang"}}},
+		{Query{Term: "datert avgang"}, "dated-service-journey", []Related{sj("broader")}},
+		{Query{Term: "erstatningsavgang"}, "replacement-journey", []Related{sj("broader"), sj("related")}},
+		{Query{Term: "plattform"}, "quay", []Related{}},
+	}
+	for _, tc := range cases {
+		if c := candidateFor(t, e, tc.q, tc.concept); !slices.Equal(c.Related, tc.want) || c.Related == nil {
+			t.Errorf("%s: related %+v, want %+v", tc.q.Term, c.Related, tc.want)
+		}
+	}
+	// A target without a Bokmål preferred label is named by its first one.
+	p := testPayload()
+	p["concepts"] = append(concepts(p), obj{"id": "ferry", "scheme": "pt", "sourceIDs": arr{"src-a"}, "renderingMode": "preferredTerm",
+		"preferredLabels": arr{obj{"id": "ferry-en", "form": "ferry", "language": "en"}, obj{"id": "ferry-nn", "form": "ferje", "language": "nn"}}})
+	conceptAt(p, 0)["relations"] = arr{obj{"kind": "related", "targetID": "ferry", "sourceIDs": arr{"src-b"}}}
+	if c := candidateFor(t, mustLoad(t, p), Query{Term: "plattform"}, "quay"); !slices.Equal(c.Related,
+		[]Related{{Kind: "related", ConceptID: "ferry", Term: "ferry"}}) {
+		t.Errorf("related %+v", c.Related)
 	}
 }

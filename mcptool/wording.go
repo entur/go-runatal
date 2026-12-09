@@ -30,7 +30,9 @@ const (
 
 	resultGuide = "The result is a weighted guide, never a definitive answer. candidates are the plausible meanings, best first, each with a " +
 		"categorical confidence (not a probability), the reasons behind its rule score and its sources; alternatives are other meanings the guide " +
-		"knows. Choose from the conversation, say when the word is ambiguous, and cite the sources. standard_pointers, when present, are not " +
+		"knows. Each meaning lists its written forms in labels, the matched form first, with who uses each one, where, and what an " +
+		"abbreviation stands for, and related lists broader and related meanings; detail_sources are the further sources of those two. " +
+		"Choose from the conversation, say when the word is ambiguous, and cite the sources. standard_pointers, when present, are not " +
 		"ranked meanings: the word is a class in a public transport data standard that the guide does not explain, so name the standard and " +
 		"show its documentation link unchanged. missing: true means the guide knows neither a meaning nor a standard pointer for the word " +
 		"yet: say so instead of guessing. Unknown words are recorded without the phrase so that they can be added, so never put personal data " +
@@ -50,7 +52,8 @@ const (
 		"sender, recipient and contexts are optional IDs the guide knows; leave them empty unless you know them. " + shortGuide
 
 	shortGuide = "The result is a weighted guide, never a definitive answer: candidates best first, each with a confidence that is not a " +
-		"probability, reasons and sources, then alternatives. Say when a word is ambiguous and cite the sources. standard_pointers are not " +
+		"probability, reasons, sources, written forms (labels) and related meanings, then alternatives. Say when a word is ambiguous and " +
+		"cite the sources. standard_pointers are not " +
 		"meanings: the word is a class in a data standard the guide does not explain; show its documentation link unchanged. missing: true " +
 		"means neither was found; unknown words are recorded without the phrase, so never put personal data in term."
 )

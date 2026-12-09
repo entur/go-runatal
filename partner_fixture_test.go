@@ -18,7 +18,9 @@ import (
 //	schemes       pt (described), sales
 //	standards     one per anchored class, Quay with a documentation link; JourneyPattern documented and anchored by
 //	              no concept, so it is a documentation pointer
-//	concepts      quay, stop-place, line, service-journey (standardTerm), tariff-zone (close anchor only)
+//	concepts      quay, stop-place, line, service-journey (standardTerm; SJ abbreviates ServiceJourney),
+//	              tariff-zone (close anchor only)
+//	relations     quay broader stop-place (a later concept); line related stop-place
 //	weights       sj-rute observed 600; line-rute zero
 func partnerFixture() obj {
 	src := func(ids ...string) arr {
@@ -30,7 +32,7 @@ func partnerFixture() obj {
 	}
 	return obj{
 		"schemaMajor":          1,
-		"schemaMinor":          1,
+		"schemaMinor":          2,
 		"requiredCapabilities": arr{},
 		"edition":              "partner",
 		"sequence":             3,
@@ -118,7 +120,8 @@ func partnerFixture() obj {
 					"perspectives": arr{"passenger"}, "sourceIDs": src("entur-partner-docs")}},
 				"definitions": arr{obj{"language": "nb", "text": "En gruppe ruter som markedsføres under ett nummer.",
 					"sourceIDs": src("transmodel")}},
-				"anchors": arr{obj{"standardID": "std-line", "kind": "exact", "sourceIDs": src("entur-partner-docs")}},
+				"anchors":   arr{obj{"standardID": "std-line", "kind": "exact", "sourceIDs": src("entur-partner-docs")}},
+				"relations": arr{obj{"kind": "related", "targetID": "stop-place", "sourceIDs": src("transmodel")}},
 			},
 			obj{
 				"id": "service-journey", "scheme": "pt", "sourceIDs": src("transmodel"), "renderingMode": "standardTerm",
@@ -126,6 +129,8 @@ func partnerFixture() obj {
 				"labels": arr{
 					obj{"id": "sj-rute", "form": "rute", "language": "nb", "kind": "alternative", "sourceIDs": src("entur-partner-docs")},
 					obj{"id": "sj-tur", "form": "tur", "language": "nb", "kind": "alternative", "sourceIDs": src("entur-partner-docs")},
+					obj{"id": "sj-abbr", "form": "SJ", "kind": "alternative", "abbreviationOf": "ServiceJourney",
+						"perspectives": arr{"developer"}, "sourceIDs": src("entur-glossary")},
 				},
 				"anchors": arr{obj{"standardID": "std-sj", "kind": "exact", "sourceIDs": src("entur-partner-docs")}},
 			},
@@ -152,7 +157,7 @@ func partnerManifestFor(body []byte) Manifest {
 	sum := sha256.Sum256(body)
 	return Manifest{
 		SchemaMajor:          1,
-		SchemaMinor:          1,
+		SchemaMinor:          2,
 		RequiredCapabilities: []string{},
 		Edition:              EditionPartner,
 		Sequence:             3,
