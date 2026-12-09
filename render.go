@@ -1,6 +1,6 @@
 package runatal
 
-// Rendering, the same under both rules profiles (doc/contract.adoc, "Engine and scoring").
+// Rendering (doc/contract.adoc, "Rendering"). prototype-v2 never shows a hidden matched form.
 
 // official returns the recipient- and context-specific preferred form of c and the sources of the label it came
 // from: the curated "preferred" Bokmål (or language-less, or hidden) label for the recipient and contexts, with
@@ -56,19 +56,20 @@ func (e *Engine) render(p *preparedQuery, c *concept, en *entry, d *deps) (prefe
 	d.add(sources...)
 	standardTerm := p.recipient >= 0 && e.standardTerm[p.recipient]
 	same := e.vocab.sameWord
-	given := en.form       // the base form of what the sender wrote: "avgangen" -> "avgang"
-	var head, gloss string // gloss "" means none
+	given := en.form                                          // the base form of what the sender wrote: "avgangen" -> "avgang"
+	showGiven := !en.hidden || e.meta.RulesVersion != rulesV2 // prototype-v2 never shows a hidden form
+	var head, gloss string                                    // gloss "" means none
 	if standardTerm && c.standard != nil {
 		head = c.standard.ref.Name
 		switch {
-		case !same(given, head) && !same(given, official):
+		case showGiven && !same(given, head) && !same(given, official):
 			gloss = given
 		case !same(official, head):
 			gloss = official
 		}
 	} else {
 		head = official
-		if en.hidden || !same(given, head) {
+		if showGiven && (en.hidden || !same(given, head)) {
 			gloss = given
 		}
 	}

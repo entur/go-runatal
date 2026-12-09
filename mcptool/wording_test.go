@@ -103,6 +103,20 @@ func TestWording(t *testing.T) {
 			}
 		}
 	}
+	// Both long descriptions explain the six statuses and where a deprecated match points; the output schema names them.
+	for name, text := range map[string]string{"internal description": internalDescription, "partner description": partnerDescription,
+		"output schema": schemaText(t, jsonschema.For[answer])} {
+		for _, want := range []string{"primary", "preferred", "admitted", "standard", "deprecated", "hidden"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s lacks the status %q", name, want)
+			}
+		}
+	}
+	for name, text := range map[string]string{"internal description": internalDescription, "partner description": partnerDescription} {
+		if !strings.Contains(text, "use preferred_label (full) or text (short)") {
+			t.Errorf("%s does not say which form to use for a deprecated match", name)
+		}
+	}
 	// The literal is the contract's, word for word; it names no query text.
 	const literal = "This input cannot be used. Give terms as an array of 1 to 10 entries. Each term must be nonblank and within 256 UTF-8 bytes, " +
 		"128 characters and 16 tokens. Set full to true only for one term. Keep phrase within 4,096 bytes, 2,048 characters and 256 tokens. " +

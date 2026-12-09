@@ -226,13 +226,13 @@ const (
 	LabelAbbreviation LabelType = "abbreviation"  // AbbreviationOf is the written-out form
 )
 
-// Label is one written form of a meaning. A hidden label is listed only when it is the matched one, and then with
-// Matched, Form, Language and Status only.
+// Label is one written form of a meaning. Under prototype-v1 a hidden label is listed only when it is the matched
+// one, and then with Matched, Form, Language and Status only; under prototype-v2 no hidden label is listed.
 type Label struct {
 	Matched        bool      `json:"matched,omitempty"`
 	Form           string    `json:"form"`
 	Language       string    `json:"language,omitempty"`
-	Status         string    `json:"status"` // the stored status: pref, preferred, admitted, deprecated, hidden or standard
+	Status         string    `json:"status"` // the stored status: primary, preferred, admitted, deprecated, hidden or standard
 	Type           LabelType `json:"type,omitempty"`
 	AbbreviationOf string    `json:"abbreviationOf,omitempty"`
 	Perspectives   []string  `json:"perspectives,omitempty"` // the perspectives that use the form, in snapshot order

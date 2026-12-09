@@ -522,7 +522,8 @@ func profileEngine(t *testing.T, rules string) *runatal.Engine {
   "concepts": [
     {"id": "line", "scheme": "pt", "sourceIDs": ["src-a"], "renderingMode": "preferredTerm",
      "preferredLabels": [{"id": "line-nb", "form": "linje", "language": "nb"}],
-     "labels": [{"id": "line-rute", "form": "rute", "kind": "alternative", "contexts": ["mode-rail"]}]},
+     "labels": [{"id": "line-rute", "form": "rute", "kind": "alternative", "contexts": ["mode-rail"]},
+                {"id": "line-linej", "form": "linej", "kind": "hidden"}]},
     {"id": "stop-a", "scheme": "pt", "sourceIDs": ["src-a"], "renderingMode": "preferredTerm",
      "preferredLabels": [{"id": "stop-a-nb", "form": "stoppested", "language": "nb"}],
      "labels": [{"id": "stop-a-stopp", "form": "stopp", "kind": "alternative"}]},
@@ -561,6 +562,36 @@ func TestShortRowProfiles(t *testing.T) {
 		if !row.Ambiguous || len(row.Candidates) != 1 || row.CandidatesOmitted != 1 || row.Candidates[0].ConceptID != "stop-a" ||
 			row.Candidates[0].Confidence != (confidence{Level: "low", Basis: "ambiguous"}) {
 			t.Errorf("%s stopp: %+v", rules, row)
+		}
+	}
+}
+
+// TestHiddenFormRows: under prototype-v2 the short and the full row of a term that matches only a hidden label («linej»,
+// a misspelling of linje) show no hidden form in text or labels and no matched row; under prototype-v1 both do.
+func TestHiddenFormRows(t *testing.T) {
+	for rules, hidden := range map[string]bool{"prototype-v1": true, "prototype-v2": false} {
+		res, err := profileEngine(t, rules).Lookup(runatal.Query{Term: "linej"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		full, err := project(res)
+		if err != nil || len(full.Candidates) != 1 {
+			t.Fatalf("%s: %v, %+v", rules, err, full)
+		}
+		short := projectShort(res)
+		wantText := map[bool]string{true: "Linje (linej)", false: "Linje"}[hidden]
+		if short.Candidates[0].Text != wantText || full.Candidates[0].Text != wantText {
+			t.Errorf("%s: text short %q, full %q; want %q", rules, short.Candidates[0].Text, full.Candidates[0].Text, wantText)
+		}
+		var forms []string
+		for _, l := range full.Candidates[0].Labels {
+			forms = append(forms, l.Form)
+			if l.Matched != (l.Form == "linej") {
+				t.Errorf("%s: row %+v", rules, l)
+			}
+		}
+		if got := slices.Contains(forms, "linej"); got != hidden || !slices.Contains(forms, "linje") {
+			t.Errorf("%s: forms %v, hidden listed %v, want %v", rules, forms, got, hidden)
 		}
 	}
 }

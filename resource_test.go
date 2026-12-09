@@ -159,7 +159,7 @@ func TestLookupUnionScratchIsBounded(t *testing.T) {
 	}
 	returned := 0
 	for _, c := range res.Candidates {
-		if c.RuleScore != 4 || len(c.Sources) != nSources { // pref 3 + same-domain 1
+		if c.RuleScore != 4 || len(c.Sources) != nSources { // primary 3 + same-domain 1
 			t.Fatalf("%s: score %d, %d sources", c.ConceptID, c.RuleScore, len(c.Sources))
 		}
 		if !slices.IsSortedFunc(c.Sources, func(a, b Source) int { return strings.Compare(a.ID, b.ID) }) {

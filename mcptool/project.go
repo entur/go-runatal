@@ -124,7 +124,7 @@ type label struct {
 	Matched             bool     `json:"matched,omitempty" jsonschema:"True on the form that matched the term."`
 	Form                string   `json:"form"`
 	Language            string   `json:"language,omitempty" jsonschema:"Language tag, for example nb or en."`
-	Status              string   `json:"status" jsonschema:"pref, preferred, admitted, deprecated, hidden (a search aid, not a word to use) or standard."`
+	Status              string   `json:"status" jsonschema:"The stored status: primary, preferred, admitted, deprecated, hidden (a search aid, never shown) or standard."`
 	Type                string   `json:"type,omitempty" jsonschema:"standard-name, translation (the English name) or abbreviation. Absent when the guide does not say."`
 	AbbreviationOf      string   `json:"abbreviation_of,omitempty" jsonschema:"What the abbreviation stands for."`
 	Perspectives        []string `json:"perspectives,omitempty" jsonschema:"Perspective IDs of those who use this form."`
@@ -154,7 +154,7 @@ type confidence struct {
 
 type reason struct {
 	Code   string `json:"code" jsonschema:"status, sender, context-match, context-mismatch, example-cue or same-domain."`
-	Value  string `json:"value,omitempty" jsonschema:"The status or the sender, for those codes."`
+	Value  string `json:"value,omitempty" jsonschema:"For status, the status scored for this query: primary, preferred, admitted, deprecated, hidden or standard. For sender, the sender ID."`
 	Points int    `json:"points"`
 }
 
