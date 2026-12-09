@@ -68,9 +68,11 @@ reads the environment, logs or keeps mutable package state.
 ** *Rules profiles.* A.3 defines the accepted profile values. Profile selection applies independently of schema
    evolution. A change introduced through an optional schema member that older readers must enforce requires a
    new major or a required capability.
-** *Rollout of `prototype-v2`.* A reader before this one accepts only `prototype-v1` and refuses a `prototype-v2`
-   payload with `ErrUnsupportedVersion`: a refresh store with a snapshot keeps serving it and reports
-   `unsupported-version`, and a store without one stays unavailable. So:
+** *Rollout of `prototype-v2`.* A reader that supports only `prototype-v1` refuses a `prototype-v2` payload with
+   `ErrUnsupportedVersion`: a refresh store with a snapshot keeps serving it and reports `unsupported-version`, and a
+   store without one stays unavailable. A reader that accepts `prototype-v2` without the complete profile (an
+   unreleased build between its two parts lacks the compound rule) loads the payload and answers differently, so the
+   installed reader is verified, not only the profile name. So:
 ... Every host of the edition first runs a reader that accepts both profiles while the publisher still serves
     `prototype-v1`. Before the publisher names `prototype-v2`, verify that every host runs a reader that loads its
     current `prototype-v1` snapshot and applies the complete `prototype-v2` profile, including the compound rule
@@ -144,7 +146,8 @@ removed if at least three runes remain. For each attested modifier, use the firs
 ordered lemma candidates ("Lemma forms") that has at least three runes and at least one eligible standalone entry: the
 *head*. A word known only inside a multiword key is not a standalone key. An *eligible* entry has stored status
 `primary`, `preferred` or `admitted`, language unset or exactly `nb`, and `abbreviationOf` unset as decoded for the
-snapshot's schema minor. Hidden, deprecated, derived standard and abbreviation entries supply no evidence for a split
+snapshot's schema minor. Hidden, deprecated and derived standard entries, and entries with a recognized
+`abbreviationOf`, supply no evidence for a split
 and are not ranked. Skip unsuccessful boundaries. A fallback requires exactly one distinct head key across successful
 boundaries. Stop with a miss at the second distinct key: with `tog`, `reise`, `togreise`, `reiseplan` and `plan` all
 indexed, `togreiseplan` splits as `tog|reiseplan` and `togreise|plan` and is a miss.
@@ -162,9 +165,10 @@ The split is evidence of form only. A word that is not a compound but is spelled
 `mat` and `ros` indexed, `matros` (a sailor) gives the meaning of `ros` (praise), `low` and `compound-head`. A compound
 whose modifier is unknown stays a miss.
 
-*Standard pointers.* Only when no form has entries, the engine compares the term's normalised whole form
-(`normalizedTerm`) with the normalised `name` of every *eligible* standard bundle: one with a `name` and a
-`documentation` link (A.3) that no concept in the snapshot anchors with `exact` or `close`. The comparison is exact
+*Standard pointers.* Pointers follow the whole-term dictionary probes and precede the compound probe: only when no
+whole-term dictionary probe has entries, the engine compares the term's normalised whole form (`normalizedTerm`) with
+the normalised `name` of every *eligible* standard bundle: one with a `name` and a `documentation` link (A.3) that no
+concept in the snapshot anchors with `exact` or `close`. The comparison is exact
 equality: no lemma forms, no `english`, and the phrase, perspectives and contexts take no part. The pointer index
 contributes no dictionary entries or vocabulary. A hit gives `standardPointers`, one per eligible bundle with that
 name, ordered by `scheme` and then `iri` in byte order. `matchedForm` is then `normalizedTerm`, `ambiguous` is false,
@@ -640,7 +644,8 @@ A failed attempt is an `*Error` naming its category. It unwraps to `ErrInvalidSn
 
 A host records the terms Runatal does not know, so curators can see what people search for and add it.
 
-* A lookup *misses* when neither the dictionary lookup nor the pointer lookup finds anything ("Matching"):
+* A lookup *misses* when the dictionary lookup, the pointer lookup and (`prototype-v2`) the compound rule all find
+  nothing ("Matching"):
   `missing: true`, with empty `candidates` and `alternatives` and no `standardPointers`. A lookup that returns
   standard pointers is not a miss: the term names a standard class the dictionary leaves out on purpose. Invalid
   input (`ErrInvalidInput`) and an unavailable store (`ErrUnavailable`) are errors, not misses.
@@ -1448,9 +1453,9 @@ In both views:
   place of the long explanation, then the view's optional-ID guidance, then: "Results follow input order. Short rows
   show the leading candidate and one source when available. Set full to true for one term. Omission counts show what
   was left out. Show standard pointer links unchanged. Confidence is categorical. Report ambiguity and rule ties at
-  margin 0. Cite sources. If confidence.basis is compound-head, say the whole term is unknown and explain only
-  matched_form. If missing is true, say the term is unknown. Unknown whole terms may be recorded without the phrase.
-  Keep personal data out of terms." It is 1,023 code points for the internal view and 904 for the partner view.
+  margin 0. Cite sources. For compound-head, say you looked up only a possible final part (matched_form) of the
+  unknown term. If missing is true, say the term is unknown. Unknown whole terms may be recorded without the phrase.
+  Keep personal data out of terms." It is 1,024 code points for the internal view and 905 for the partner view.
 * The short row carries the margin; the full row carries `rank_millis`, which tells a weight lead from a tie that only
   concept ID orders.
 * Each tool has a short description for Microsoft 365 endpoints of at most 1,024 code points that names only that tool.

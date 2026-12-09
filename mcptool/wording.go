@@ -62,8 +62,8 @@ const (
 
 	shortGuide = "Results follow input order. Short rows show the leading candidate and one source when available. Set full to true for one " +
 		"term. Omission counts show what was left out. Show standard pointer links unchanged. Confidence is categorical. Report ambiguity " +
-		"and rule ties at margin 0. Cite sources. If confidence.basis is compound-head, say the whole term is unknown and explain only " +
-		"matched_form. If missing is true, say the term is unknown. Unknown whole terms may be recorded without the phrase. Keep personal " +
+		"and rule ties at margin 0. Cite sources. For compound-head, say you looked up only a possible final part (matched_form) of the " +
+		"unknown term. If missing is true, say the term is unknown. Unknown whole terms may be recorded without the phrase. Keep personal " +
 		"data out of terms."
 )
 

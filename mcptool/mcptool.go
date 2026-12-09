@@ -23,8 +23,8 @@
 // The same code serves both editions: the view chooses the wording, and a result from the other edition fails the
 // call instead of being shown. Partner wording names nothing internal.
 //
-// Like the root package, mcptool starts no goroutines, reads no environment and does no logging: a lookup that
-// finds no meaning of the whole term is handed to [Options.OnMiss], and the host writes it.
+// Like the root package, mcptool starts no goroutines, reads no environment and does no logging: every record that
+// [runatal.NewMiss] returns for a lookup is handed to [Options.OnMiss], and the host writes it.
 //
 // With [Options.SaveSuggestion] set, the package also declares the additive write [SuggestionToolName]
 // (doc/contract.adoc, "Word suggestions"):

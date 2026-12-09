@@ -384,16 +384,15 @@ func TestNormalizeStreamSafe(t *testing.T) {
 // rules and schema 1.2, with every listed part a primary Bokmål label of its own concept. by and ku are two runes;
 // føre is known only inside glatt føre; perrong only as a hidden label; spor as quay's preferred label (testPayload)
 // and as a hidden label of track; reg is an abbreviation, train English and rutebil deprecated; quay is a derived
-// standard name (testPayload). No whole compound below is a key.
+// standard name (testPayload); r.ese is a punctuated key. No whole compound below is a key.
 func compoundPayload(rules string, extra ...any) obj {
 	p := withRules(testPayload(), rules)
-	p["schemaMinor"] = 2
 	for _, w := range []string{"tog", "avgang", "skog", "vei", "barn", "sete", "sjø", "reise", "plan", "togreise", "reiseplan",
 		"by", "ku", "linje", "avgangstid", "DSJ", "holdeplass", "ros"} {
 		p["concepts"] = append(concepts(p), conceptWith("c-"+strings.ToLower(w), w))
 	}
 	p["concepts"] = append(concepts(p),
-		conceptWith("c-glatt-fore", "glatt føre"),
+		conceptWith("c-glatt-fore", "glatt føre"), conceptWith("c-rese", "r.ese"),
 		conceptWith("c-edge", "plattformkant", obj{"id": "edge-perrong", "form": "perrong", "language": "nb", "kind": "hidden"}),
 		conceptWith("c-track", "skinnegang", obj{"id": "track-spor", "form": "spor", "language": "nb", "kind": "hidden"}),
 		conceptWith("c-region", "region", labelOf("region-reg", "reg", obj{"abbreviationOf": "region"})),
@@ -445,7 +444,7 @@ func TestCompoundHead(t *testing.T) {
 		{"rutebilavgang", "", ""},             // rutebil is deprecated
 		{"quayavgang", "", ""},                // quay is a derived standard name
 		{"matros", "", ""},                    // mat is unknown here
-		{"togavgang2", "", ""},                // a digit
+		{"r.eseavgang", "", ""},               // not all letters, though r.ese|avgang would split
 		{"tog\u0332avgang", "", ""},           // a combining mark that NFC keeps
 	}
 	e1, e2 := mustCompound(t, "prototype-v1"), mustCompound(t, "prototype-v2")

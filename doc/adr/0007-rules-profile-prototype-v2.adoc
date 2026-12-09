@@ -74,8 +74,8 @@ are unchanged.
    if at least three runes remain. For each attested modifier, use the first key from the right part's existing ordered
    lemma candidates that has at least three runes and at least one eligible standalone entry: the *head*.
 ** An eligible entry has stored status `primary`, `preferred` or `admitted`, language unset or exactly `nb`, and
-   `abbreviationOf` unset as decoded for the snapshot's schema minor. Hidden, deprecated, derived standard and
-   abbreviation entries are no evidence for either part and are not ranked.
+   `abbreviationOf` unset as decoded for the snapshot's schema minor. Hidden, deprecated and derived standard
+   entries, and entries with a recognized `abbreviationOf`, are no evidence for either part and are not ranked.
 ** Skip unsuccessful boundaries. A fallback requires exactly one distinct head key across successful boundaries. Stop
    with a miss at the second distinct key.
 ** Rank only eligible entries of the selected head key, using the prepared original query, including its term tokens,
@@ -162,6 +162,8 @@ Unchanged on purpose:
 * Rollout is ordered: every host of an edition runs a reader with both profiles before the publisher names
   `prototype-v2`. Before the publisher names `prototype-v2`, verify that every host runs a reader that loads its
   current `prototype-v1` snapshot and applies the complete `prototype-v2` profile, including the compound rule, to a
-  `prototype-v2` payload. Accepting the profile name alone does not show that. An older reader refuses that payload; a refresh store keeps its previous snapshot, and a store
-  without one stays unavailable. To roll back, republish `prototype-v1` content under a higher sequence and verify
+  `prototype-v2` payload. A reader that supports only `prototype-v1` refuses that payload; a refresh store keeps its
+  previous snapshot, and a store without one stays unavailable. An unreleased reader built between the two parts of
+  this profile accepts `prototype-v2` without the compound rule, so accepting the profile name alone does not show
+  that the installed reader applies it. To roll back, republish `prototype-v1` content under a higher sequence and verify
   that the affected hosts have installed it before reverting their readers.

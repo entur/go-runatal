@@ -66,7 +66,7 @@ type answer struct {
 // result is one row: short, or with full set the full record.
 type result struct {
 	NormalizedTerm      string    `json:"normalized_term" jsonschema:"The term in lookup form: normalised, case-folded, whitespace collapsed."`
-	Missing             bool      `json:"missing" jsonschema:"True when the guide knows no form of the term and no standard pointer matches. Candidates and alternatives are then empty."`
+	Missing             bool      `json:"missing" jsonschema:"True when the guide knows no form of the term, no standard pointer matches and no compound-head meaning is found. Candidates and alternatives are then empty."`
 	MatchedForm         string    `json:"matched_form,omitempty" jsonschema:"The key that matched, which may be the final part of an unknown compound (confidence.basis compound-head)."`
 	Ambiguous           bool      `json:"ambiguous" jsonschema:"True when several meanings score too close to tell apart. The leading ones are in candidates; candidates_omitted counts any left out."`
 	Candidates          []meaning `json:"candidates" jsonschema:"The plausible meanings, best first. candidates_omitted counts any left out."`

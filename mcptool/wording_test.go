@@ -124,7 +124,7 @@ func TestWording(t *testing.T) {
 	// the schema names the basis.
 	for name, text := range map[string]string{"internal description": internalDescription, "partner description": partnerDescription,
 		"internal short": internalShort, "partner short": partnerShort} {
-		if !strings.Contains(text, "If confidence.basis is compound-head, say the whole term is unknown and explain only matched_form.") &&
+		if !strings.Contains(text, "For compound-head, say you looked up only a possible final part (matched_form) of the unknown term.") &&
 			!strings.Contains(text, "When confidence.basis is compound-head, say that the whole term is unknown and that matched_form was "+
 				"looked up as a possible final part. Explain the meaning of that part only and attribute its definition and sources to it.") {
 			t.Errorf("%s does not explain a compound-head answer", name)

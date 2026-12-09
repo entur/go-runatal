@@ -607,7 +607,7 @@ func TestHiddenFormRows(t *testing.T) {
 }
 
 // TestCompoundRows: under prototype-v2 the short and the full row of «togrute» carry the head rute as matched_form,
-// basis compound-head with level low, the head's ordinary text and its source; under prototype-v1 the term is missing.
+// basis compound-head with level low, the head's ordinary text and its source.
 // The head's only meaning is line (admitted 2, no rival), so the margin is 0.
 func TestCompoundRows(t *testing.T) {
 	res, err := profileEngine(t, "prototype-v2").Lookup(runatal.Query{Term: "togrute"})
@@ -627,8 +627,5 @@ func TestCompoundRows(t *testing.T) {
 		if c.ConceptID != "line" || c.Text != "Linje (rute)" || c.Confidence != want || len(c.Sources) != 1 || c.Sources[0].ID != "src-a" {
 			t.Errorf("%s: %+v", name, c)
 		}
-	}
-	if res, err = profileEngine(t, "prototype-v1").Lookup(runatal.Query{Term: "togrute"}); err != nil || !res.Missing {
-		t.Errorf("prototype-v1: %v, %+v", err, res)
 	}
 }

@@ -228,7 +228,7 @@ func (e *Engine) isModifier(left string) bool {
 }
 
 // eligible reports whether entry ei is evidence for a compound split: status primary, preferred or admitted, Bokmål
-// or without a language, and not an abbreviation.
+// or without a language, and without a recognized abbreviationOf.
 func (e *Engine) eligible(ei int) bool {
 	en := &e.entries[ei]
 	return (en.status == statusPref || en.status == statusPreferred || en.status == statusAdmitted) &&
