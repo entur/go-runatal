@@ -85,11 +85,11 @@ type Options struct {
 	// OnMiss receives the record of every looked-up term where neither the dictionary nor the standard pointer lookup
 	// found a match, built with runatal.NewMiss (doc/contract.adoc, "Missing words"). A call with several terms
 	// hands over one record per missed term, repeats included, in input order, and only after every term has been
-	// answered; a call that fails hands over none. The host writes each as one runatal_miss log event and may add
+	// answered; a call that fails before dispatch hands over none. The host writes each as one runatal_miss log event and may add
 	// its own service name and, on a partner host, the partner organisation, which it can take from ctx. The record
 	// never holds the phrase. OnMiss runs synchronously on the call's goroutine before the result is returned, so it
-	// must not block; a panic fails the call with the fallback text, and records handed over before it stay
-	// handed over. Nil drops misses.
+	// must not block; a panic fails the call with the fallback text, and callbacks that ran before it stay run. Nil
+	// drops misses.
 	OnMiss func(ctx context.Context, m runatal.Miss)
 	// SaveSuggestion, when set, adds the write tool add_word_suggestion, and the store must then implement
 	// SuggestionPreparer. It runs only after the client approved the exact review text. It receives every approved
@@ -261,7 +261,7 @@ func (t *tool) lookup(ctx context.Context, _ *mcp.CallToolRequest, in input) (an
 	if n := len(in.Terms); n < 1 || n > maxTerms || in.Full && n != 1 {
 		return answer{}, runatal.ErrInvalidInput
 	}
-	rows := make([]any, 0, len(in.Terms))
+	rows := make([]result, 0, len(in.Terms))
 	var misses []runatal.Miss
 	for _, term := range in.Terms {
 		q := runatal.Query{Term: term, Phrase: in.Phrase, Sender: in.Sender, Recipient: in.Recipient, Contexts: in.Contexts}

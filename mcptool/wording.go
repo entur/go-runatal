@@ -34,8 +34,9 @@ const (
 		"call. A row is short by default: missing and ambiguous, the leading candidate with its text, definition, a categorical confidence " +
 		"(not a probability) and one source, and counts of what was left out (candidates_omitted, sources_omitted and the like). The result is a " +
 		"weighted guide, never a definitive answer. When a row is ambiguous, say so; to describe the competing meanings, call again with one term " +
-		"and full set to true, which returns the full record within the limits: candidates and alternatives, the reasons behind each rule score, " +
-		"the written forms in labels, related meanings and detail_sources. Cite the sources. standard_pointers, when present, are not ranked " +
+		"and full set to true, which returns the full record within its list and byte limits: candidates and alternatives, the reasons behind each rule score, " +
+		"the written forms in labels, related meanings and detail_sources. If rivals still do not fit, report the ambiguity and candidates_omitted. " +
+		"Cite the sources. standard_pointers, when present, are not ranked " +
 		"meanings: the term is a class in a public transport data standard that the guide does not explain, so name the standard and show its " +
 		"documentation link unchanged. missing: true means the guide knows neither a meaning nor a standard pointer for the term: say so instead " +
 		"of guessing. Unknown terms are recorded without the phrase so that they can be added, so never put personal data in terms."

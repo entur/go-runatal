@@ -57,38 +57,13 @@ const (
 	shortNoteBytes  = 384   // a short row's definition
 )
 
-// answer is the tool's payload, below untrusted_data. A row is a shortRow, or with full set a result; the output
-// schema leaves the row open because the two differ in their required fields.
+// answer is the tool's payload, below untrusted_data. A row is a result, short by default and full with full set; the
+// two share one type, and a short row leaves the full-only members of its meaning out.
 type answer struct {
-	Results []any `json:"results" jsonschema:"One row per term, in input order. A short row has missing, ambiguous, the leading candidate or the first standard pointer, the counts of what was left out and the snapshot that answered; with full set, the row is the full record."`
+	Results []result `json:"results" jsonschema:"One row per term, in input order. A short row has missing, ambiguous, the leading candidate or the first standard pointer, the counts of what was left out and the snapshot that answered; with full set, the row is the full record."`
 }
 
-// shortRow is the default row: the flags, the best candidate or the first standard pointer, and counters.
-type shortRow struct {
-	NormalizedTerm      string         `json:"normalized_term"`
-	Missing             bool           `json:"missing"`
-	MatchedForm         string         `json:"matched_form,omitempty"`
-	Ambiguous           bool           `json:"ambiguous"`
-	Candidates          []shortMeaning `json:"candidates"`
-	Alternatives        []shortMeaning `json:"alternatives"`
-	CandidatesOmitted   int            `json:"candidates_omitted,omitempty"`
-	AlternativesOmitted int            `json:"alternatives_omitted,omitempty"`
-	StandardPointers    []pointer      `json:"standard_pointers,omitempty"`
-	PointersOmitted     int            `json:"standard_pointers_omitted,omitempty"`
-	Snapshot            snapshot       `json:"snapshot"`
-}
-
-// shortMeaning is the best candidate of a short row.
-type shortMeaning struct {
-	ConceptID      string     `json:"concept_id"`
-	Text           string     `json:"text"`
-	Definition     string     `json:"definition,omitempty"`
-	Confidence     confidence `json:"confidence"`
-	Sources        []source   `json:"sources"`
-	SourcesOmitted int        `json:"sources_omitted,omitempty"`
-}
-
-// result is the full row of a call with full set.
+// result is one row: short, or with full set the full record.
 type result struct {
 	NormalizedTerm      string    `json:"normalized_term" jsonschema:"The term in lookup form: normalised, case-folded, whitespace collapsed."`
 	Missing             bool      `json:"missing" jsonschema:"True when the guide knows no form of the term and no standard pointer matches. Candidates and alternatives are then empty."`
@@ -121,26 +96,26 @@ type standard struct {
 type meaning struct {
 	ConceptID      string     `json:"concept_id" jsonschema:"Stable ID of the meaning. Empty when it cannot be shown exactly."`
 	Text           string     `json:"text" jsonschema:"The answer rendered for the recipient, for example Linje (rute)."`
-	PreferredLabel string     `json:"preferred_label" jsonschema:"The recipient's preferred word for this meaning."`
-	StandardName   string     `json:"standard_name,omitempty" jsonschema:"The name in a public transport data standard, when there is one."`
-	Standard       *standard  `json:"standard,omitempty" jsonschema:"The standard class standard_name names, with its documentation link when there is one."`
+	PreferredLabel *string    `json:"preferred_label,omitempty" jsonschema:"The recipient's preferred word for this meaning. Full record only."`
+	StandardName   string     `json:"standard_name,omitempty" jsonschema:"The name in a public transport data standard, when there is one. Full record only."`
+	Standard       *standard  `json:"standard,omitempty" jsonschema:"The standard class standard_name names, with its documentation link when there is one. Full record only."`
 	Definition     string     `json:"definition,omitempty" jsonschema:"Definition, in Norwegian Bokmål."`
-	Scope          string     `json:"scope,omitempty" jsonschema:"When the meaning applies, in Norwegian Bokmål."`
+	Scope          string     `json:"scope,omitempty" jsonschema:"When the meaning applies, in Norwegian Bokmål. Full record only."`
 	Confidence     confidence `json:"confidence"`
-	RuleScore      int        `json:"rule_score" jsonschema:"Integer score from the lookup rules. Ambiguity and the shortlist come from it."`
-	Observed       int        `json:"observed" jsonschema:"Observed-use weight, 0 to 1000."`
-	Editorial      int        `json:"editorial" jsonschema:"Editorial weight, 0 to 1000."`
-	RankMillis     int        `json:"rank_millis" jsonschema:"The rule score with the weights as a tie-break, in thousandths. Lists are ordered by it."`
-	Reasons        []reason   `json:"reasons" jsonschema:"What made up the rule score."`
+	RuleScore      *int       `json:"rule_score,omitempty" jsonschema:"Integer score from the lookup rules. Ambiguity and the shortlist come from it. Full record only."`
+	Observed       *int       `json:"observed,omitempty" jsonschema:"Observed-use weight, 0 to 1000. Full record only."`
+	Editorial      *int       `json:"editorial,omitempty" jsonschema:"Editorial weight, 0 to 1000. Full record only."`
+	RankMillis     *int       `json:"rank_millis,omitempty" jsonschema:"The rule score with the weights as a tie-break, in thousandths. Lists are ordered by it. Full record only."`
+	Reasons        []reason   `json:"reasons,omitzero" jsonschema:"What made up the rule score. Full record only."`
 	ReasonsOmitted int        `json:"reasons_omitted,omitempty" jsonschema:"Reasons left out. Absent means none."`
 	Sources        []source   `json:"sources" jsonschema:"Sources this meaning rests on."`
 	SourcesOmitted int        `json:"sources_omitted,omitempty" jsonschema:"Sources left out to keep the result small. Absent means none."`
 
-	Labels               []label        `json:"labels" jsonschema:"The written forms of this meaning: the form that matched first, then the others. An alternative shows only the matched form."`
+	Labels               []label        `json:"labels,omitzero" jsonschema:"The written forms of this meaning: the form that matched first, then the others. An alternative shows only the matched form. Full record only."`
 	LabelsOmitted        int            `json:"labels_omitted,omitempty" jsonschema:"Written forms left out. Absent means none."`
-	Related              []related      `json:"related" jsonschema:"Related meanings: broader ones and related ones. Empty for an alternative."`
+	Related              []related      `json:"related,omitzero" jsonschema:"Related meanings: broader ones and related ones. Empty for an alternative. Full record only."`
 	RelatedOmitted       int            `json:"related_omitted,omitempty" jsonschema:"Related meanings left out. Absent means none."`
-	DetailSources        []detailSource `json:"detail_sources" jsonschema:"Further sources behind labels and related that are not in sources."`
+	DetailSources        []detailSource `json:"detail_sources,omitzero" jsonschema:"Further sources behind labels and related that are not in sources. Full record only."`
 	DetailSourcesOmitted int            `json:"detail_sources_omitted,omitempty" jsonschema:"Detail sources left out. Absent means none."`
 }
 
@@ -206,21 +181,21 @@ func projectSnapshot(m runatal.Metadata) snapshot {
 }
 
 // projectShort builds the short row for r: the first candidate, or on a pointer hit the first pointer, and the
-// counts of everything else. Its caps are fixed, so it needs no fitting.
-func projectShort(r runatal.Result) shortRow {
-	row := shortRow{
+// counts of everything else. Its caps are fixed, so it needs no fitting. Its meaning leaves the full-only members nil.
+func projectShort(r runatal.Result) result {
+	row := result{
 		NormalizedTerm:      retrieved.Inline(r.NormalizedTerm, termBytes),
 		Missing:             r.Missing,
 		MatchedForm:         retrieved.Inline(r.MatchedForm, termBytes),
 		Ambiguous:           r.Ambiguous,
-		Candidates:          []shortMeaning{},
-		Alternatives:        []shortMeaning{},
+		Candidates:          []meaning{},
+		Alternatives:        []meaning{},
 		AlternativesOmitted: len(r.Alternatives),
 		Snapshot:            projectSnapshot(r.Snapshot),
 	}
 	if len(r.Candidates) > 0 {
 		c := r.Candidates[0]
-		m := shortMeaning{
+		m := meaning{
 			ConceptID:  retrieved.Opaque(c.ConceptID, idBytes),
 			Text:       retrieved.Inline(c.Text, rowTextBytes),
 			Definition: retrieved.Block(c.Definition, shortNoteBytes),
@@ -274,6 +249,11 @@ func project(r runatal.Result) (result, error) {
 		Candidates:     []meaning{},
 		Alternatives:   []meaning{},
 		Snapshot:       projectSnapshot(r.Snapshot),
+		// The counters count what fitting leaves out and only fall from here, so their input lengths bound their
+		// final encodings: measuring with them reserves their bytes before any list is fitted.
+		CandidatesOmitted:   len(r.Candidates),
+		AlternativesOmitted: len(r.Alternatives),
+		PointersOmitted:     len(r.StandardPointers),
 	}
 	used, err := encodedSize(out)
 	if err != nil {
@@ -362,7 +342,7 @@ func project1(c runatal.Candidate, candidate bool) meaning {
 	m := meaning{
 		ConceptID:      retrieved.Opaque(c.ConceptID, idBytes),
 		Text:           retrieved.Inline(c.Text, termBytes),
-		PreferredLabel: retrieved.Inline(c.PreferredLabel, termBytes),
+		PreferredLabel: new(retrieved.Inline(c.PreferredLabel, termBytes)),
 		StandardName:   retrieved.Inline(c.StandardName, termBytes),
 		Definition:     retrieved.Block(c.Definition, definitionBytes),
 		Scope:          retrieved.Block(c.Scope, scopeBytes),
@@ -371,10 +351,10 @@ func project1(c runatal.Candidate, candidate bool) meaning {
 			Basis:      retrieved.Structural(string(c.Confidence.Basis), codeBytes),
 			RuleMargin: c.Confidence.RuleMargin,
 		},
-		RuleScore:  c.RuleScore,
-		Observed:   c.Observed,
-		Editorial:  c.Editorial,
-		RankMillis: c.RankMillis,
+		RuleScore:  &c.RuleScore,
+		Observed:   &c.Observed,
+		Editorial:  &c.Editorial,
+		RankMillis: &c.RankMillis,
 		Reasons:    make([]reason, 0, min(len(c.Reasons), maxReasons)),
 	}
 	if c.Standard != nil {

@@ -22,7 +22,8 @@ full record larger: one meaning at its caps can fill the output budget.
 * *Full answer.* `full: true` with one term returns that row as the full record of ADRs 0004 and 0005, fitted as
   before.
 * *Failures.* Any invalid term, phrase or ID, an unavailable store or a wrong edition fails the whole call with the
-  fixed literal for its class. Nothing is returned and no miss is recorded.
+  fixed literal for its class. Nothing is returned, and a failure before miss dispatch hands over no
+  miss.
 * *Misses.* `OnMiss` runs once per missed occurrence, in input order, after every lookup, edition check and
   projection has succeeded.
 * The engine API is unchanged: the tool calls `Lookup` once per term on the call's goroutine.
@@ -39,7 +40,7 @@ which names `terms`; it reads `results[0]` and sets `full: true` for the fields 
   answer predictable.
 * *Full answers for several words.* One full record can fill the budget.
 * *Showing a second candidate's text on an ambiguous short row.* Two meanings can render the same text; `ambiguous`
-  and `candidates_omitted` say that meanings compete, and the full record shows them.
+  and `candidates_omitted` say that meanings compete, and the full record shows them within its list and byte limits.
 * *One miss record per call for a repeated word.* The count would depend on how a client groups its lookups.
 
 == Consequences
@@ -52,5 +53,6 @@ which names `terms`; it reads `results[0]` and sets `full: true` for the fields 
 === Negative
 
 * Every existing client must change its call and its reading of the answer.
-* An ambiguous word needs a second call with `full: true` to name the competing meanings.
+* An ambiguous word needs a second call with `full: true` to name the competing meanings, and rivals that do not fit
+  the full record's limits are only counted.
 * One bad term fails the whole call.

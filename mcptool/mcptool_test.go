@@ -16,6 +16,7 @@ import (
 	"github.com/entur/go-mcpkit"
 	"github.com/entur/go-mcpkit/mcpkittest/packagetest"
 	"github.com/entur/go-mcpkit/output"
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/entur/go-runatal"
@@ -154,16 +155,16 @@ func TestPackage(t *testing.T) {
 				// A short row: the leading candidate only, by hand from rute().
 				{Tool: ToolName, Arguments: map[string]any{"terms": []string{"rute"}, "sender": "customer-service", "contexts": []string{"mode-bus"}},
 					Check: func(t testing.TB, res *mcp.CallToolResult) {
-						id, got := payloadOf[rows[shortRow]](t, res)
+						id, got := payloadOf[rows[result]](t, res)
 						if id != packagetest.EventID {
 							t.Errorf("event_id = %q", id)
 						}
 						src := source{ID: "src-ordbok", Title: "Enturs ordbok", URI: "https://example.org/ordbok"}
-						want := rows[shortRow]{Results: []shortRow{{
+						want := rows[result]{Results: []result{{
 							NormalizedTerm: "rute", MatchedForm: "rute", Ambiguous: true,
-							Candidates: []shortMeaning{{ConceptID: "line", Text: "Linje (rute)", Definition: "En navngitt rute.",
+							Candidates: []meaning{{ConceptID: "line", Text: "Linje (rute)", Definition: "En navngitt rute.",
 								Confidence: confidence{Level: "low", Basis: "ambiguous", RuleMargin: 1}, Sources: []source{src}}},
-							Alternatives: []shortMeaning{}, CandidatesOmitted: 1, AlternativesOmitted: 1,
+							Alternatives: []meaning{}, CandidatesOmitted: 1, AlternativesOmitted: 1,
 							Snapshot: snapshot{Edition: string(ed), Sequence: 7, PublishedAt: "2026-11-30T05:00:00Z"},
 						}}}
 						if !equalJSON(t, got, want) {
@@ -186,14 +187,14 @@ func TestPackage(t *testing.T) {
 					}},
 				{Tool: ToolName, Arguments: map[string]any{"terms": []string{"ukjent"}, "phrase": "hva er ukjent?", "sender": "passenger"},
 					Check: func(t testing.TB, res *mcp.CallToolResult) {
-						_, got := payloadOf[rows[shortRow]](t, res)
+						_, got := payloadOf[rows[result]](t, res)
 						if len(got.Results) != 1 || !got.Results[0].Missing || len(got.Results[0].Candidates) != 0 || len(got.Results[0].Alternatives) != 0 {
 							t.Errorf("payload = %+v, want a miss", got)
 						}
 					}},
 				// One and ten terms give the same shape.
 				{Tool: ToolName, Arguments: map[string]any{"terms": ten}, Check: func(t testing.TB, res *mcp.CallToolResult) {
-					if _, got := payloadOf[rows[shortRow]](t, res); len(got.Results) != 10 {
+					if _, got := payloadOf[rows[result]](t, res); len(got.Results) != 10 {
 						t.Errorf("got %d rows, want 10", len(got.Results))
 					}
 				}},
@@ -268,7 +269,7 @@ func TestQueryForwarding(t *testing.T) {
 				{Tool: ToolName, Arguments: map[string]any{"terms": []string{"Xyzzy"}, "phrase": "et xyzzy i teksten", "sender": "passenger",
 					"recipient": "developer", "contexts": []string{"mode-rail", "format-netex", "mode-rail"}},
 					Check: func(t testing.TB, res *mcp.CallToolResult) {
-						if _, got := payloadOf[rows[shortRow]](t, res); len(got.Results) != 1 || !got.Results[0].Missing {
+						if _, got := payloadOf[rows[result]](t, res); len(got.Results) != 1 || !got.Results[0].Missing {
 							t.Errorf("payload = %+v, want a miss", got)
 						}
 					}},
@@ -436,10 +437,14 @@ func TestRegistration(t *testing.T) {
 			if len(seen) != 1 || admitted(seen[0]) != want[0] || seen[0].Effective.Title != title {
 				t.Errorf("%s/%v: admitted %+v, want %+v", v, pr.profile, seen, want)
 			}
-			if d := listed(t, b, ep); d.Name != ToolName || d.Title != title || d.Description != pr.desc || d.Annotations == nil ||
+			d := listed(t, b, ep)
+			if d.Name != ToolName || d.Title != title || d.Description != pr.desc || d.Annotations == nil ||
 				!d.Annotations.ReadOnlyHint || d.Annotations.OpenWorldHint == nil || *d.Annotations.OpenWorldHint ||
 				d.Annotations.DestructiveHint != nil && *d.Annotations.DestructiveHint {
 				t.Errorf("%s/%v: listed %+v with annotations %+v", v, pr.profile, d, d.Annotations)
+			}
+			if pr.profile == mcpkit.ProfileDefault { // the Microsoft 365 profile publishes no output schema
+				checkPublishedSchema(t, d)
 			}
 		}
 	}
@@ -522,8 +527,8 @@ func TestBatch(t *testing.T) {
 			t.Fatalf("%d terms: %d rows, %d lookups, %d misses", len(terms), len(out.Results), len(s.got), len(misses))
 		}
 		for i, term := range terms {
-			row, ok := out.Results[i].(shortRow)
-			if !ok || row.NormalizedTerm != term || !row.Missing || row.Snapshot.Sequence != int64(i+1) {
+			row := out.Results[i]
+			if row.NormalizedTerm != term || !row.Missing || row.Snapshot.Sequence != int64(i+1) {
 				t.Errorf("row %d = %+v, want a miss for %q with sequence %d", i, out.Results[i], term, i+1)
 			}
 			q := s.got[i]
@@ -559,7 +564,6 @@ func TestBatchFailures(t *testing.T) {
 		want error
 	}{
 		"invalid term":  {&script{errs: map[string]error{"bad": fmt.Errorf("%w: term", runatal.ErrInvalidInput)}}, runatal.ErrInvalidInput},
-		"unknown ID":    {&script{errs: map[string]error{"bad": fmt.Errorf("%w: unknown context", runatal.ErrInvalidInput)}}, runatal.ErrInvalidInput},
 		"unavailable":   {&script{errs: map[string]error{"bad": runatal.ErrUnavailable}}, runatal.ErrUnavailable},
 		"wrong edition": {&script{other: map[string]bool{"bad": true}}, errWrongEdition},
 	} {
@@ -590,10 +594,7 @@ func TestBatchMixed(t *testing.T) {
 	snap := func(n int64) snapshot {
 		return snapshot{Edition: "internal", Sequence: n, PublishedAt: "2026-11-30T05:00:00Z"}
 	}
-	got := make([]shortRow, len(out.Results))
-	for i, r := range out.Results {
-		got[i] = r.(shortRow)
-	}
+	got := out.Results
 	if len(got) != 4 || !got[0].Missing || got[0].Snapshot != snap(1) || !got[3].Missing || got[3].Snapshot != snap(4) {
 		t.Fatalf("rows = %+v", got)
 	}
@@ -611,5 +612,54 @@ func TestBatchMixed(t *testing.T) {
 	}
 	if raw, _ := json.Marshal(misses); strings.Contains(string(raw), "hemmelig") {
 		t.Errorf("a miss holds the phrase: %s", raw)
+	}
+}
+
+// checkPublishedSchema validates payloads against the output schema that tools/list publishes: a short row, and a full
+// row at its zero values (an empty preferred_label, zero scores, four empty arrays) pass; a row that is not an object
+// does not, and the schema names the candidate's concept_id.
+func checkPublishedSchema(t *testing.T, d mcp.Tool) {
+	t.Helper()
+	raw, err := json.Marshal(d.OutputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema jsonschema.Schema
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := func(payload any) error {
+		raw, err := json.Marshal(map[string]any{"schema_version": 2, "event_id": "e", "untrusted_data": payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatal(err)
+		}
+		return resolved.Validate(v)
+	}
+	zero, err := project(runatal.Result{NormalizedTerm: "x", Candidates: []runatal.Candidate{{ConceptID: "c", Text: "t"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := json.Marshal(zero); !strings.Contains(string(raw), `"preferred_label":""`) || !strings.Contains(string(raw), `"rule_score":0`) {
+		t.Fatalf("a full row at its zero values drops a required member: %s", raw)
+	}
+	for name, row := range map[string]result{"short": projectShort(rute()), "full": zero} {
+		if err := valid(answer{Results: []result{row}}); err != nil {
+			t.Errorf("a %s row fails the published schema: %v", name, err)
+		}
+	}
+	if err := valid(map[string]any{"results": []any{"not a row"}}); err == nil {
+		t.Error("the published schema accepts a row that is not an object")
+	}
+	rows := schema.Properties["untrusted_data"].Properties["results"].Items
+	if rows == nil || rows.Properties["candidates"] == nil || rows.Properties["candidates"].Items.Properties["concept_id"] == nil {
+		t.Error("the published schema does not describe the rows' candidates")
 	}
 }

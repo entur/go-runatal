@@ -92,8 +92,7 @@ func TestWording(t *testing.T) {
 	}
 	checkPartnerText(t, map[string]string{"title": title, "description": partnerDescription, "short description": partnerShort,
 		"fallback": partnerFallback, "unavailable": unavailableText, "invalid input": invalidInputText,
-		"input schema": schemaText(t, jsonschema.For[input]), "output schema": schemaText(t, jsonschema.For[answer]),
-		"full row schema": schemaText(t, jsonschema.For[result])},
+		"input schema": schemaText(t, jsonschema.For[input]), "output schema": schemaText(t, jsonschema.For[answer])},
 		internalFixtureIDs(t, false))
 	// Both views and both lengths tell the caller how to give terms and how to ask for the full record.
 	for name, text := range map[string]string{"internal description": internalDescription, "internal short": internalShort,

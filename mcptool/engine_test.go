@@ -96,7 +96,7 @@ func TestEngine(t *testing.T) {
 				}},
 				// Three terms, short: the leading candidate, one pointer with its exact link, and a miss, in order.
 				{Tool: ToolName, Arguments: with(nil, tc.term, "JourneyPattern", "Xyzzy "), Check: func(t testing.TB, res *mcp.CallToolResult) {
-					_, got := payloadOf[rows[shortRow]](t, res)
+					_, got := payloadOf[rows[result]](t, res)
 					if len(got.Results) != 3 {
 						t.Fatalf("payload = %+v, want three rows", got)
 					}
@@ -154,8 +154,8 @@ func TestEnginePartnerOracle(t *testing.T) {
 				t.Fatalf("payload = %+v, want one row with one candidate", rows)
 			}
 			c := rows.Results[0].Candidates[0]
-			g := oracleMeaning{ConceptID: c.ConceptID, Text: c.Text, PreferredLabel: c.PreferredLabel, StandardName: c.StandardName,
-				RuleScore: c.RuleScore, RankMillis: c.RankMillis, Reasons: c.Reasons, Confidence: c.Confidence}
+			g := oracleMeaning{ConceptID: c.ConceptID, Text: c.Text, PreferredLabel: *c.PreferredLabel, StandardName: c.StandardName,
+				RuleScore: *c.RuleScore, RankMillis: *c.RankMillis, Reasons: c.Reasons, Confidence: c.Confidence}
 			for _, s := range c.Sources {
 				g.Sources = append(g.Sources, s.ID)
 			}

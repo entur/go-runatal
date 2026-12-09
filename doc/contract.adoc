@@ -526,7 +526,8 @@ The library stores nothing. A host that records misses:
 
 `mcptool` hands each miss to the host through `Options.OnMiss` ("MCP tools"); the host writes it as one structured
 event, `runatal_miss`. A call with several terms gives one record per missed occurrence, repeats included, so counts do
-not depend on how a client groups its lookups; a call that fails gives none.
+not depend on how a client groups its lookups. A call that fails before the callbacks are dispatched gives none; a
+callback that panics fails the call, and callbacks that ran before it stay run.
 
 == Word suggestions
 
@@ -968,7 +969,8 @@ Both tools answer from the installed snapshot and reach nothing else.
 |===
 | `OnMiss` | `func(ctx, runatal.Miss)`. Receives the record of every looked-up term that misses, built with `NewMiss`,
 with the call's context, synchronously, in input order, after every term has been answered and before the result is
-returned ("Misses" below). It must not block. A panic fails the call with the fallback text. Nil drops misses. The host's
+returned ("Misses" below). It must not block. A panic fails the call with the fallback text, and callbacks that ran
+before it stay run. Nil drops misses. The host's
 obligations are in "Missing words".
 | `SaveSuggestion` | `func(ctx, runatal.Suggestion) error`. The sink of "Word suggestions"; setting it declares
 `add_word_suggestion`, which requires approval ("Approval"). It runs on the call's goroutine, in the plan's `Commit`
@@ -1014,8 +1016,10 @@ per entry of `terms`, in input order: the position identifies the entry even whe
 Each row is a projection of the `runatal.Result` of its own lookup in snake_case, and carries the `snapshot` of the
 engine that answered it, which can differ between rows when a store refreshes during the call. The `results` array has
 no counter of omitted rows: every term fits in short form. The envelope root, `event_id` included, is the host's; the
-payload has no `event_id`. The published output schema describes `results` as an array of open rows, because a short
-row and a full row differ in their required fields.
+payload has no `event_id`. A short row and a full row have one type, and the published output schema describes it: in
+a meaning, `preferred_label`, `rule_score`, `observed`, `editorial`, `rank_millis`, `reasons`, `labels`, `related` and
+`detail_sources` are optional members. A short row leaves them out; a full row always has them, including an empty
+`preferred_label`, zero scores and empty arrays.
 
 A row is *short* by default, for any number of terms. With `full: true` and one term it is *full*.
 
@@ -1051,7 +1055,9 @@ its existing order; `sources_omitted` counts the rest and is omitted when 0.
 
 A short row has no `preferred_label`, `scope`, scores, reasons, labels, related meanings or detail sources, no
 `standard_name`, `standard`, `audience`, `classification` or `iri`, and no second candidate or alternative: an
-ambiguous row says so with `ambiguous` and `candidates_omitted`, and `full: true` shows the competing meanings.
+ambiguous row says so with `ambiguous` and `candidates_omitted`, and `full: true` includes the competing meanings
+within its list and byte limits. When rivals still do not fit, the full row has `candidates_omitted` and the caller
+reports the ambiguity and the omitted count.
 
 === Full row
 
@@ -1169,7 +1175,9 @@ A standard pointer has `standard`, and `sources` and `sources_omitted` as a mean
   `contexts` at 4 per label row. Meanings are fitted whole: `candidates`, then `alternatives`, stop at 8 each, or at
   the first meaning whose encoding (plus a separating comma) would take the payload past its budget.
   `standard_pointers` then stop at 8, or at the first pointer that would; the first pointer also counts the member
-  name, its brackets and its comma. The counters say how many were left out.
+  name, its brackets and its comma. The counters say how many were left out. Before fitting, each omitted counter is
+  charged at the full length of its list, which bounds its final encoding as fitting only lowers it: the counters
+  never take the payload past its budget.
 * The first candidate fits at the stated caps. A conservative bound in compact JSON charges every field at its cap
   with its quotes, every optional field and 20 characters for every integer, omitted counters included. The payload
   root with its counters is at most 1,422 bytes. A meaning with its existing fields, five sources, its new counters and
@@ -1269,7 +1277,8 @@ In both views:
   categorical confidence (not a probability), one source and counts of what was left out; that the result is a weighted
   guide, never a definitive answer; to say when a row is ambiguous and to call again with one term and `full: true` to
   describe the competing meanings, which also gives the reasons behind each rule score, the written forms in `labels`,
-  the related meanings and the `detail_sources`; to cite the sources; that `standard_pointers` are not ranked meanings
+  the related meanings and the `detail_sources`, within the full row's list and byte limits; to report the ambiguity
+  and `candidates_omitted` when the rivals still do not fit; to cite the sources; that `standard_pointers` are not ranked meanings
   but classes of a data standard that the guide does not explain, whose documentation link is to be shown unchanged;
   that `missing: true` means neither a meaning nor a standard pointer was found; and that unknown terms are recorded
   without the phrase, so personal data must never be put in `terms`.

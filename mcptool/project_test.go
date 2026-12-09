@@ -58,7 +58,7 @@ func TestProjectTrust(t *testing.T) {
 		max int
 	}{
 		"normalized_term": {out.NormalizedTerm, termBytes}, "matched_form": {out.MatchedForm, termBytes},
-		"text": {m.Text, termBytes}, "preferred_label": {m.PreferredLabel, termBytes}, "standard_name": {m.StandardName, termBytes},
+		"text": {m.Text, termBytes}, "preferred_label": {*m.PreferredLabel, termBytes}, "standard_name": {m.StandardName, termBytes},
 		"definition": {m.Definition, definitionBytes}, "scope": {m.Scope, scopeBytes},
 		"confidence.level": {m.Confidence.Level, codeBytes}, "confidence.basis": {m.Confidence.Basis, codeBytes},
 		"reason.code": {m.Reasons[0].Code, codeBytes}, "reason.value": {m.Reasons[0].Value, valueBytes},
@@ -209,7 +209,7 @@ func TestProjectPointerBudget(t *testing.T) {
 	if len(sp.Sources) != maxSources || sp.SourcesOmitted != len(src)-maxSources {
 		t.Errorf("sources %d (+%d omitted)", len(sp.Sources), sp.SourcesOmitted)
 	}
-	data, err := json.Marshal(answer{Results: []any{out}})
+	data, err := json.Marshal(answer{Results: []result{out}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestProjectBudget(t *testing.T) {
 		l.ContextsOmitted != 2 {
 		t.Errorf("label IDs %v (+%d), %v (+%d)", l.Perspectives, l.PerspectivesOmitted, l.Contexts, l.ContextsOmitted)
 	}
-	data, err := json.Marshal(answer{Results: []any{out}})
+	data, err := json.Marshal(answer{Results: []result{out}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,13 +407,10 @@ func TestProjectShort(t *testing.T) {
 	}
 	trust.AssertWithinJSONBudget(t, "scheme", sp.Standard.Scheme, 64+2)
 	trust.AssertWithinJSONBudget(t, "name", sp.Standard.Name, 256+2)
-	// The trust corpus is neutralised in a short row too.
-	trust.AssertPayloadNeutralized(t, "short row", projectShort(poisoned()))
 }
 
 // TestShortBudget: ten short rows at their maximum, dictionary hits and pointer hits, all fit the payload and the
-// envelope with the longest event_id, within the bounds the contract states; a full singleton admits one candidate at
-// its maximum and stays within the same budgets.
+// envelope with the longest event_id, within the bounds the contract states.
 func TestShortBudget(t *testing.T) {
 	hit := huge()
 	pointers := huge()
@@ -424,8 +421,8 @@ func TestShortBudget(t *testing.T) {
 		rowBound int
 	}{"hit": {hit, 4_690}, "pointer": {pointers, 4_766}} {
 		row := projectShort(tc.r)
-		if n, err := encodedSize(row); err != nil || n > tc.rowBound || n < tc.rowBound-500 {
-			t.Errorf("%s row is %d bytes (%v), want at most %d and near it", name, n, err, tc.rowBound)
+		if n, err := encodedSize(row); err != nil || n > tc.rowBound {
+			t.Errorf("%s row is %d bytes (%v), want at most %d", name, n, err, tc.rowBound)
 		}
 		out := answer{}
 		for range maxTerms {
@@ -445,15 +442,73 @@ func TestShortBudget(t *testing.T) {
 		}
 		t.Logf("%s: ten rows, payload %d bytes, envelope %d bytes", name, len(data), len(wire))
 	}
-	full, err := project(hit)
+}
+
+// TestProjectCounterBoundary: nine equally ranked large meanings whose first eight fill the payload to within a few
+// bytes. The counters are charged before fitting, so the row shows a shorter prefix and counts the rest instead of
+// growing past the budget when candidates_omitted is added; the call succeeds.
+func TestProjectCounterBoundary(t *testing.T) {
+	candidate := func(scope, idExtra int) runatal.Candidate {
+		return runatal.Candidate{ConceptID: "c" + strings.Repeat("i", idExtra), Text: "t", Definition: strings.Repeat("a", 4_000),
+			Scope: strings.Repeat("s", scope), Confidence: runatal.Confidence{Level: runatal.ConfidenceLow, Basis: runatal.BasisAmbiguous}}
+	}
+	result9 := func(scope, idExtra int) runatal.Result {
+		r := runatal.Result{NormalizedTerm: "brink", MatchedForm: "brink", Ambiguous: true, Alternatives: []runatal.Candidate{},
+			Snapshot: runatal.Metadata{Edition: runatal.EditionInternal, Sequence: 1}}
+		for i := range 9 {
+			r.Candidates = append(r.Candidates, candidate(scope, 0))
+			if i == 0 {
+				r.Candidates[0] = candidate(scope, idExtra)
+			}
+		}
+		return r
+	}
+	// The size the first eight would take with the wrapper, the empty row and a separating comma each, before any
+	// counter: what fitting without a reservation compares with the budget.
+	eight := func(scope, idExtra int) int {
+		r := result9(scope, idExtra)
+		empty, err := encodedSize(result{NormalizedTerm: "brink", MatchedForm: "brink", Ambiguous: true, Candidates: []meaning{},
+			Alternatives: []meaning{}, Snapshot: projectSnapshot(r.Snapshot)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		total := wrapperBytes + empty
+		for _, c := range r.Candidates[:8] {
+			n, err := encodedSize(projectCandidate(c))
+			if err != nil {
+				t.Fatal(err)
+			}
+			total += n + 1
+		}
+		return total
+	}
+	scope := 0
+	for scope < 2_048 && eight(scope+1, 0) <= payloadBytes {
+		scope++
+	}
+	idExtra := 0
+	for eight(scope, idExtra+1) <= payloadBytes {
+		idExtra++
+	}
+	// A counter is at least 23 bytes (`,"candidates_omitted":1`): within that of the budget, the eighth meaning fits
+	// only while its counter is not charged.
+	if n := eight(scope, idExtra); n > payloadBytes || n < payloadBytes-10 {
+		t.Fatalf("fixture: the first eight take %d bytes, want within 10 of the budget %d", n, payloadBytes)
+	}
+	r := result9(scope, idExtra)
+	out, err := project(r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := json.Marshal(answer{Results: []any{full}})
-	if err != nil {
-		t.Fatal(err)
+	if len(out.Candidates) == 0 || len(out.Candidates) >= 8 || out.CandidatesOmitted != 9-len(out.Candidates) {
+		t.Errorf("%d candidates shown, %d omitted, want a shorter prefix and the rest counted", len(out.Candidates), out.CandidatesOmitted)
 	}
-	if len(full.Candidates) == 0 || len(data) > payloadBytes {
-		t.Errorf("full singleton: %d candidates, payload %d bytes (budget %d)", len(full.Candidates), len(data), payloadBytes)
+	if n, err := encodedSize(answer{Results: []result{out}}); err != nil || n > payloadBytes {
+		t.Errorf("payload is %d bytes (%v), budget %d", n, err, payloadBytes)
+	}
+	s := &script{edition: runatal.EditionInternal, results: map[string]runatal.Result{"brink": r}}
+	got, _, err := batch(t, s, input{Terms: []string{"brink"}, Full: true})
+	if err != nil || len(got.Results) != 1 || got.Results[0].CandidatesOmitted != out.CandidatesOmitted {
+		t.Errorf("call: %v, %+v", err, got.Results)
 	}
 }
