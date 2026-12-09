@@ -159,8 +159,7 @@ Unchanged on purpose:
   `low`, is marked `compound-head`, and the tool tells the caller to say that the whole word is unknown.
 * A compound whose first part is not in the dictionary stays a miss.
 * A wanted-word record can now accompany an answer with `missing: false`.
-* Rollout is ordered: every host of an edition runs a reader with both profiles before the publisher names
-  `prototype-v2`. Before the publisher names `prototype-v2`, verify that every host runs a reader that loads its
+* Rollout is ordered. Before the publisher names `prototype-v2`, verify that every host runs a reader that loads its
   current `prototype-v1` snapshot and applies the complete `prototype-v2` profile, including the compound rule, to a
   `prototype-v2` payload. A reader that supports only `prototype-v1` refuses that payload; a refresh store keeps its
   previous snapshot, and a store without one stays unavailable. An unreleased reader built between the two parts of

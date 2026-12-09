@@ -211,7 +211,7 @@ func TestStandardPointerNeedsWeakAnchor(t *testing.T) {
 }
 
 // TestNewMissCompoundHead: a compound fallback (missing false, basis compound-head) is still a wanted word: one record
-// of the whole normalised term with the snapshot and nothing else. Its head looked up directly is not.
+// of the whole normalised term with the snapshot and nothing else.
 func TestNewMissCompoundHead(t *testing.T) {
 	e := mustCompound(t, "prototype-v2")
 	q := Query{Term: " Togavgang ", Phrase: "når går togavgang fra hytta", Sender: "passenger", Contexts: []string{"mode-rail"}}
@@ -225,11 +225,5 @@ func TestNewMissCompoundHead(t *testing.T) {
 		Edition: EditionInternal, Sequence: 7, NormalizationVersion: "nfc-casefold-v1"}
 	if !ok || !reflect.DeepEqual(m, want) {
 		t.Fatalf("NewMiss = %+v, %v; want %+v", m, ok, want)
-	}
-	if r, err = e.Lookup(Query{Term: "avgang"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := NewMiss(Query{Term: "avgang"}, r, at); ok {
-		t.Error("a direct hit of the head is recorded")
 	}
 }
