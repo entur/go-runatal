@@ -120,6 +120,19 @@ func TestWording(t *testing.T) {
 			}
 		}
 	}
+	// A compound-head answer: every description says the whole term is unknown and to explain only matched_form, and
+	// the schema names the basis.
+	for name, text := range map[string]string{"internal description": internalDescription, "partner description": partnerDescription,
+		"internal short": internalShort, "partner short": partnerShort} {
+		if !strings.Contains(text, "If confidence.basis is compound-head, say the whole term is unknown and explain only matched_form.") &&
+			!strings.Contains(text, "When confidence.basis is compound-head, say that the whole term is unknown and that matched_form was "+
+				"looked up as a possible final part. Explain the meaning of that part only and attribute its definition and sources to it.") {
+			t.Errorf("%s does not explain a compound-head answer", name)
+		}
+	}
+	if !strings.Contains(field(reflect.TypeFor[confidence](), "Basis"), "compound-head") {
+		t.Error("confidence.basis does not name compound-head")
+	}
 	for name, text := range map[string]string{"internal description": internalDescription, "partner description": partnerDescription} {
 		if !strings.Contains(text, "use preferred_label (full) or text (short)") {
 			t.Errorf("%s does not say which form to use for a deprecated match", name)

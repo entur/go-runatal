@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNormalize(t *testing.T) {
@@ -376,5 +377,152 @@ func TestNormalizeStreamSafe(t *testing.T) {
 	}
 	if _, err := e.Lookup(Query{Term: term[:len(term)-1]}); err != nil {
 		t.Errorf("Lookup with one rune less: %v, want no error", err)
+	}
+}
+
+// compoundPayload is the synthetic snapshot of the compound tests (doc/contract.adoc, "Matching"): testPayload under
+// rules and schema 1.2, with every listed part a primary Bokmål label of its own concept. by and ku are two runes;
+// føre is known only inside glatt føre; perrong only as a hidden label; spor as quay's preferred label (testPayload)
+// and as a hidden label of track; reg is an abbreviation, train English and rutebil deprecated; quay is a derived
+// standard name (testPayload). No whole compound below is a key.
+func compoundPayload(rules string, extra ...any) obj {
+	p := withRules(testPayload(), rules)
+	p["schemaMinor"] = 2
+	for _, w := range []string{"tog", "avgang", "skog", "vei", "barn", "sete", "sjø", "reise", "plan", "togreise", "reiseplan",
+		"by", "ku", "linje", "avgangstid", "DSJ", "holdeplass", "ros"} {
+		p["concepts"] = append(concepts(p), conceptWith("c-"+strings.ToLower(w), w))
+	}
+	p["concepts"] = append(concepts(p),
+		conceptWith("c-glatt-fore", "glatt føre"),
+		conceptWith("c-edge", "plattformkant", obj{"id": "edge-perrong", "form": "perrong", "language": "nb", "kind": "hidden"}),
+		conceptWith("c-track", "skinnegang", obj{"id": "track-spor", "form": "spor", "language": "nb", "kind": "hidden"}),
+		conceptWith("c-region", "region", labelOf("region-reg", "reg", obj{"abbreviationOf": "region"})),
+		conceptWith("c-train", "jernbanetog", labelOf("train-en", "train", obj{"language": "en"})),
+		conceptWith("c-coach", "langdistansebuss", labelOf("coach-rutebil", "rutebil", obj{"status": "deprecated"})),
+	)
+	p["concepts"] = append(concepts(p), extra...)
+	return p
+}
+
+func mustCompound(t *testing.T, rules string, extra ...any) *Engine {
+	t.Helper()
+	e, err := loadMinor(t, compoundPayload(rules, extra...), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// TestCompoundHead covers the split and its rejections ("Matching", prototype-v2): each part at least three runes, the
+// modifier an eligible key as written or without one linking s or e, the head the first eligible lemma candidate of
+// the right part, and one head across all splits. Under prototype-v1 every term misses. Expectations follow from
+// compoundPayload by hand; want "" is a miss.
+func TestCompoundHead(t *testing.T) {
+	cases := []struct{ term, head, concept string }{
+		{"togavgang", "avgang", "c-avgang"},
+		{"Togavgang", "avgang", "c-avgang"},   // capitalised, not all capitals
+		{"togavgangen", "avgang", "c-avgang"}, // avgangen is not a key: en is stripped
+		{"skogsvei", "vei", "c-vei"},          // linking s: skog|svei has no head, skogs|vei does
+		{"barnesete", "sete", "c-sete"},       // linking e
+		{"sjøreise", "reise", "c-reise"},      // a three-rune multibyte modifier
+		{"togspor", "spor", "quay"},           // track's hidden spor is not ranked
+		{"byevei", "", ""},                    // bye without e leaves by, two runes
+		{"togkua", "", ""},                    // the only lemma of kua is ku, two runes
+		{"togføre", "", ""},                   // føre is only a word of glatt føre
+		{"togperrong", "", ""},                // perrong is only hidden
+		{"togreiseplan", "", ""},              // tog|reiseplan and togreise|plan: two heads
+		{"linjenummer", "", ""},               // nummer is unknown
+		{"ankomsttid", "", ""},                // neither part is known; avgangstid is another key
+		{"byttetid", "", ""},                  //
+		{"flyavgang", "", ""},                 // fly is unknown
+		{"TOGAVGANG", "", ""},                 // all capitals
+		{"D.S.J.", "", ""},                    // punctuation; DSJ is indexed
+		{"tog-avgang", "", ""},                // a hyphen
+		{"tog avgang", "", ""},                // two tokens
+		{"holdplass", "", ""},                 // holdeplass is indexed, hold and plass are not
+		{"regavgang", "", ""},                 // reg is an abbreviation
+		{"trainavgang", "", ""},               // train is English
+		{"rutebilavgang", "", ""},             // rutebil is deprecated
+		{"quayavgang", "", ""},                // quay is a derived standard name
+		{"matros", "", ""},                    // mat is unknown here
+		{"togavgang2", "", ""},                // a digit
+		{"tog\u0332avgang", "", ""},           // a combining mark that NFC keeps
+	}
+	e1, e2 := mustCompound(t, "prototype-v1"), mustCompound(t, "prototype-v2")
+	for _, tc := range cases {
+		res, err := e2.Lookup(Query{Term: tc.term})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.head == "" {
+			if !res.Missing || res.MatchedForm != "" || len(res.Candidates) != 0 {
+				t.Errorf("%q: %+v, want a miss", tc.term, res)
+			}
+		} else if res.Missing || res.MatchedForm != tc.head || !slices.Equal(ids(res.Candidates), []string{tc.concept}) ||
+			len(res.Alternatives) != 0 || res.Ambiguous || res.Candidates[0].Confidence != (Confidence{ConfidenceLow, BasisCompoundHead, 0}) {
+			t.Errorf("%q: %+v, want %s from %s, low compound-head 0", tc.term, res, tc.concept, tc.head)
+		}
+		if res, err := e1.Lookup(Query{Term: tc.term}); err != nil || !res.Missing {
+			t.Errorf("prototype-v1 %q: %v, %+v; want a miss", tc.term, err, res)
+		}
+	}
+	// An eligible exact avgangen is the head of togavgangen before the stripped avgang.
+	res, err := mustCompound(t, "prototype-v2", conceptWith("c-avgangen", "avgangen")).Lookup(Query{Term: "togavgangen"})
+	if err != nil || res.MatchedForm != "avgangen" || !slices.Equal(ids(res.Candidates), []string{"c-avgangen"}) {
+		t.Errorf("togavgangen with avgangen: %v, %+v", err, res)
+	}
+	// A coincidental split passes once both parts are known: mat + ros, low and compound-head at margin 0.
+	res, err = mustCompound(t, "prototype-v2", conceptWith("c-mat", "mat")).Lookup(Query{Term: "matros"})
+	if err != nil || res.MatchedForm != "ros" || res.NormalizedTerm != "matros" ||
+		res.Candidates[0].Confidence != (Confidence{ConfidenceLow, BasisCompoundHead, 0}) {
+		t.Errorf("matros with mat: %v, %+v", err, res)
+	}
+}
+
+// TestCompoundPrecedence: a whole-key hit, a whole-term lemma hit and a whole-key pointer of togavgangen each win over
+// its head (avgang) and are no wanted word; without them prototype-v2 falls back and prototype-v1 gives its miss.
+func TestCompoundPrecedence(t *testing.T) {
+	q := Query{Term: "togavgangen"}
+	for _, tc := range []struct {
+		name, form, concept string
+		extra               obj
+	}{
+		{"whole key", "togavgangen", "c-whole", conceptWith("c-whole", "togavgangen")},
+		{"lemma", "togavgang", "c-lemma", conceptWith("c-lemma", "togavgang")},
+	} {
+		res, err := mustCompound(t, "prototype-v2", tc.extra).Lookup(q)
+		if err != nil || res.MatchedForm != tc.form || !slices.Equal(ids(res.Candidates), []string{tc.concept}) ||
+			res.Candidates[0].Confidence.Basis != BasisSoleReferent {
+			t.Errorf("%s: %v, %+v", tc.name, err, res)
+		}
+		if _, ok := NewMiss(q, res, time.Now()); ok {
+			t.Errorf("%s: recorded as a wanted word", tc.name)
+		}
+	}
+	p := compoundPayload("prototype-v2")
+	addStandards(p, documented("std-togavgangen", "NeTEx", "Togavgangen"))
+	e, err := loadMinor(t, p, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := e.Lookup(q)
+	if err != nil || res.MatchedForm != "togavgangen" || len(res.StandardPointers) != 1 || len(res.Candidates) != 0 {
+		t.Errorf("pointer: %v, %+v", err, res)
+	}
+	if _, ok := NewMiss(q, res, time.Now()); ok {
+		t.Error("pointer: recorded as a wanted word")
+	}
+	res, err = mustCompound(t, "prototype-v2").Lookup(q)
+	if err != nil || res.Missing || res.MatchedForm != "avgang" || res.NormalizedTerm != "togavgangen" {
+		t.Errorf("fallback: %v, %+v", err, res)
+	}
+	e1 := mustCompound(t, "prototype-v1")
+	res, err = e1.Lookup(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Result{NormalizedTerm: "togavgangen", Missing: true, Candidates: []Candidate{}, Alternatives: []Candidate{}, Snapshot: e1.Metadata()}
+	if got := marshal(t, res); string(got) != string(marshal(t, want)) {
+		t.Errorf("prototype-v1: %s, want the miss %s", got, marshal(t, want))
 	}
 }

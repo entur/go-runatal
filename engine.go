@@ -162,8 +162,10 @@ type Result struct {
 	// group misses: «Ruta» and « ruta » give the same key.
 	NormalizedTerm string `json:"normalizedTerm"`
 	// Missing is true when neither the dictionary lookup nor the standard pointer lookup found a match: the term is
-	// a candidate for the dictionary. Hosts record it with NewMiss.
-	Missing      bool        `json:"missing"`
+	// a candidate for the dictionary. Hosts record it with NewMiss, which also records a compound-head answer.
+	Missing bool `json:"missing"`
+	// MatchedForm is the normalised form that matched: for meanings with basis compound-head, the compound's last
+	// part.
 	MatchedForm  string      `json:"matchedForm"`
 	Ambiguous    bool        `json:"ambiguous"`
 	Candidates   []Candidate `json:"candidates"`
@@ -289,6 +291,7 @@ const (
 	BasisMarginWithCue ConfidenceBasis = "margin-with-cue"    // clear rule lead supported by an example or context: high
 	BasisMarginNoCue   ConfidenceBasis = "margin-without-cue" // clear rule lead without such a cue: medium
 	BasisAlternative   ConfidenceBasis = "alternative"        // outside the shortlist: low
+	BasisCompoundHead  ConfidenceBasis = "compound-head"      // prototype-v2: a meaning of an unknown compound's last part: low
 )
 
 // Confidence is a candidate's categorical confidence with its basis and rule margin: the candidate's rule score

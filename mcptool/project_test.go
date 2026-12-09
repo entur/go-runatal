@@ -520,7 +520,7 @@ func TestProjectCounterBoundary(t *testing.T) {
 }
 
 // profileEngine loads a small synthetic internal payload under rules: «stopp» names two meanings with equal rule
-// scores, and «rute» one meaning used in rail contexts.
+// scores, «rute» one meaning used in rail contexts, and «tog» a train, so that «togrute» is a compound of known parts.
 func profileEngine(t *testing.T, rules string) *runatal.Engine {
 	t.Helper()
 	payload := `{"schemaMajor": 1, "schemaMinor": 0, "requiredCapabilities": [], "edition": "internal", "sequence": 1,
@@ -528,6 +528,8 @@ func profileEngine(t *testing.T, rules string) *runatal.Engine {
   "weightPolicyVersion": "tiebreak-v1", "sources": [{"id": "src-a", "title": "Source A"}],
   "contexts": [{"id": "mode-rail"}, {"id": "mode-bus"}], "schemes": [{"id": "pt"}],
   "concepts": [
+    {"id": "train", "scheme": "pt", "sourceIDs": ["src-a"], "renderingMode": "preferredTerm",
+     "preferredLabels": [{"id": "train-nb", "form": "tog", "language": "nb"}]},
     {"id": "line", "scheme": "pt", "sourceIDs": ["src-a"], "renderingMode": "preferredTerm",
      "preferredLabels": [{"id": "line-nb", "form": "linje", "language": "nb"}],
      "labels": [{"id": "line-rute", "form": "rute", "kind": "alternative", "contexts": ["mode-rail"]},
@@ -601,5 +603,32 @@ func TestHiddenFormRows(t *testing.T) {
 		if got := slices.Contains(forms, "linej"); got != hidden || !slices.Contains(forms, "linje") {
 			t.Errorf("%s: forms %v, hidden listed %v, want %v", rules, forms, got, hidden)
 		}
+	}
+}
+
+// TestCompoundRows: under prototype-v2 the short and the full row of «togrute» carry the head rute as matched_form,
+// basis compound-head with level low, the head's ordinary text and its source; under prototype-v1 the term is missing.
+// The head's only meaning is line (admitted 2, no rival), so the margin is 0.
+func TestCompoundRows(t *testing.T) {
+	res, err := profileEngine(t, "prototype-v2").Lookup(runatal.Query{Term: "togrute"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := project(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := confidence{Level: "low", Basis: "compound-head"}
+	for name, row := range map[string]result{"short": projectShort(res), "full": full} {
+		if row.Missing || row.NormalizedTerm != "togrute" || row.MatchedForm != "rute" || len(row.Candidates) != 1 {
+			t.Fatalf("%s: %+v", name, row)
+		}
+		c := row.Candidates[0]
+		if c.ConceptID != "line" || c.Text != "Linje (rute)" || c.Confidence != want || len(c.Sources) != 1 || c.Sources[0].ID != "src-a" {
+			t.Errorf("%s: %+v", name, c)
+		}
+	}
+	if res, err = profileEngine(t, "prototype-v1").Lookup(runatal.Query{Term: "togrute"}); err != nil || !res.Missing {
+		t.Errorf("prototype-v1: %v, %+v", err, res)
 	}
 }

@@ -662,3 +662,33 @@ func checkPublishedSchema(t *testing.T, d mcp.Tool) {
 		t.Error("the published schema does not describe the rows' candidates")
 	}
 }
+
+// TestBatchCompound: a compound fallback (missing false, basis compound-head) is a wanted word. A call with it twice, a
+// true miss and a direct hit gives one callback per fallback or miss occurrence, in input order, without the phrase; a
+// failure later in the call withholds them all.
+func TestBatchCompound(t *testing.T) {
+	head := runatal.Candidate{ConceptID: "departure", Text: "Avgang", Reasons: []runatal.Reason{}, Sources: []runatal.Source{},
+		Confidence: runatal.Confidence{Level: runatal.ConfidenceLow, Basis: runatal.BasisCompoundHead}}
+	compound := runatal.Result{NormalizedTerm: "togavgang", MatchedForm: "avgang", Candidates: []runatal.Candidate{head},
+		Alternatives: []runatal.Candidate{}}
+	results := map[string]runatal.Result{"togavgang": compound, "rute": rute()}
+	s := &script{edition: runatal.EditionInternal, results: results}
+	out, misses, err := batch(t, s, input{Terms: []string{"togavgang", "ukjent", "rute", "togavgang"}, Phrase: "hemmelig setning"})
+	if err != nil || len(out.Results) != 4 || out.Results[0].Missing || out.Results[0].MatchedForm != "avgang" {
+		t.Fatalf("%v, %+v", err, out.Results)
+	}
+	var got []string
+	for _, m := range misses {
+		got = append(got, fmt.Sprint(m.NormalizedTerm, " ", m.Sequence))
+	}
+	if !slices.Equal(got, []string{"togavgang 1", "ukjent 2", "togavgang 4"}) {
+		t.Errorf("misses = %v", got)
+	}
+	if raw, _ := json.Marshal(misses); strings.Contains(string(raw), "hemmelig") {
+		t.Errorf("a record holds the phrase: %s", raw)
+	}
+	s = &script{edition: runatal.EditionInternal, results: results, errs: map[string]error{"bad": runatal.ErrUnavailable}}
+	if _, misses, err := batch(t, s, input{Terms: []string{"togavgang", "bad"}}); !errors.Is(err, runatal.ErrUnavailable) || len(misses) != 0 {
+		t.Errorf("failure: %v, %d misses", err, len(misses))
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -91,8 +92,9 @@ type sense struct {
 // Lookup suggests the meanings of q.Term. It returns ErrInvalidInput for a query that breaks the input rules.
 //
 // When no dictionary form of the term has entries, the normalised whole term is compared with the names of the
-// documented standard classes no concept anchors strongly; a hit returns them as StandardPointers, otherwise the term
-// is missing.
+// documented standard classes no concept anchors strongly; a hit returns them as StandardPointers. Under prototype-v2
+// an unknown compound whose parts are both known then gives the meanings of its last part, each with confidence low
+// and basis compound-head. Otherwise the term is missing.
 //
 // Scoring (the snapshot's rules profile): the first dictionary form found in the index selects the entries; each
 // entry is scored by status, sender, context, example cue and same-domain cue; the best entry per concept wins (first
@@ -122,18 +124,24 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 			}
 		}
 	}
+	compound := false
 	if len(hits) == 0 {
-		ps, ok := e.pointers[p.normalized]
-		if !ok {
+		if ps, ok := e.pointers[p.normalized]; ok {
+			res.MatchedForm = p.normalized
+			res.StandardPointers = make([]StandardPointer, len(ps))
+			for i := range ps {
+				res.StandardPointers[i] = StandardPointer{Standard: ps[i].ref, Sources: e.sourcesAt(ps[i].sources)}
+			}
+			return res, nil
+		}
+		if v2 {
+			res.MatchedForm, hits = e.compoundHead(&p)
+		}
+		if len(hits) == 0 {
 			res.Missing = true
 			return res, nil
 		}
-		res.MatchedForm = p.normalized
-		res.StandardPointers = make([]StandardPointer, len(ps))
-		for i := range ps {
-			res.StandardPointers[i] = StandardPointer{Standard: ps[i].ref, Sources: e.sourcesAt(ps[i].sources)}
-		}
-		return res, nil
+		compound = true
 	}
 	ranked, cues := e.rank(&p, hits, v2)
 	ambiguous := len(ranked) > 1 && ranked[0].score-ranked[1].score < ambiguityGap
@@ -147,7 +155,7 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 	scratch := e.newScratch(cues)
 	for i := range ranked {
 		c := e.candidate(&p, &ranked[i], scratch)
-		c.Confidence = confidence(ranked, i, i < short, ambiguous, v2)
+		c.Confidence = confidence(ranked, i, i < short, ambiguous, v2, compound)
 		if i < short {
 			res.Candidates = append(res.Candidates, c)
 		} else {
@@ -170,6 +178,61 @@ func (e *Engine) dictionaryForms(p *preparedQuery, v2 bool) []string {
 		return []string{strings.Join(p.termTokens, " ")}
 	}
 	return e.vocab.lemmatize(p.term)
+}
+
+// compoundHead returns the head of an unknown compound and its eligible entries, or "" and nil ("Matching",
+// prototype-v2). The term must be one token of letters that is not all capitals. Every split leaves at least
+// minCompoundRunes runes on each side; the modifier is an eligible key as written or without one linking s or e, and
+// the head is the first lemma candidate of the right part with at least minCompoundRunes runes and eligible entries.
+// All splits with a modifier and a head must give the same head.
+func (e *Engine) compoundHead(p *preparedQuery) (string, []int) {
+	key := p.normalized
+	if allCapitals(p.term) || strings.IndexFunc(key, func(r rune) bool { return !unicode.IsLetter(r) }) >= 0 {
+		return "", nil
+	}
+	n := utf8.RuneCountInString(key)
+	head, left := "", 0
+	for at := range key {
+		if left >= minCompoundRunes && n-left >= minCompoundRunes && e.isModifier(key[:at]) {
+			for _, form := range e.vocab.lemmaCandidates(key[at:]) {
+				if utf8.RuneCountInString(form) < minCompoundRunes || !slices.ContainsFunc(e.words[form], e.eligible) {
+					continue
+				}
+				if head != "" && head != form {
+					return "", nil
+				}
+				head = form
+				break
+			}
+		}
+		left++
+	}
+	if head == "" {
+		return "", nil
+	}
+	hits := slices.DeleteFunc(slices.Clone(e.words[head]), func(ei int) bool { return !e.eligible(ei) })
+	return head, hits
+}
+
+// isModifier reports whether the left part of a compound split has an eligible entry under its own key, as written
+// or without one linking s or e that leaves at least minCompoundRunes runes.
+func (e *Engine) isModifier(left string) bool {
+	if slices.ContainsFunc(e.words[left], e.eligible) {
+		return true
+	}
+	stem, ok := strings.CutSuffix(left, "s")
+	if !ok {
+		stem, ok = strings.CutSuffix(left, "e")
+	}
+	return ok && utf8.RuneCountInString(stem) >= minCompoundRunes && slices.ContainsFunc(e.words[stem], e.eligible)
+}
+
+// eligible reports whether entry ei is evidence for a compound split: status primary, preferred or admitted, Bokmål
+// or without a language, and not an abbreviation.
+func (e *Engine) eligible(ei int) bool {
+	en := &e.entries[ei]
+	return (en.status == statusPref || en.status == statusPreferred || en.status == statusAdmitted) &&
+		(en.language == "" || en.language == "nb") && en.abbreviationOf == ""
 }
 
 // rank scores the hits, keeps the best entry per concept, collapses concepts by referent and returns the
@@ -316,8 +379,9 @@ func exampleCue(examples []exampleShape, termPrefixes []string, phrase *phraseSh
 	return best, at
 }
 
-// confidence gives the categorical confidence of ranked[i]; v2 selects the prototype-v2 rules.
-func confidence(ranked []sense, i int, shortlisted, ambiguous, v2 bool) Confidence {
+// confidence gives the categorical confidence of ranked[i]; v2 selects the prototype-v2 rules, and compound marks
+// the senses of a compound's head, which are all low.
+func confidence(ranked []sense, i int, shortlisted, ambiguous, v2, compound bool) Confidence {
 	margin, found := 0, false
 	for j := range ranked {
 		if d := ranked[i].score - ranked[j].score; j != i && (!found || d < margin) {
@@ -325,6 +389,8 @@ func confidence(ranked []sense, i int, shortlisted, ambiguous, v2 bool) Confiden
 		}
 	}
 	switch {
+	case compound:
+		return Confidence{ConfidenceLow, BasisCompoundHead, margin}
 	case !shortlisted:
 		return Confidence{ConfidenceLow, BasisAlternative, margin}
 	case ambiguous:

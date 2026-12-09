@@ -15,6 +15,8 @@ A field test of the lookup found answers that were wrong and still carried `medi
 * A label `preferred` for one perspective scored as preferred for everyone when the query had no sender.
 * A deprecated label scored like an admitted one.
 * A word with one known meaning got `medium` even when the query's contexts spoke against it.
+* Norwegian compounds whose parts the dictionary knows were unknown as a whole (a rail departure, a bus stop), and each
+  was a miss.
 
 Since the tool answers with the best candidate only by default (ADR 0006), the first candidate and its confidence
 carry more weight than before.
@@ -36,7 +38,8 @@ are unchanged.
   all-capitals term the sole fallback dictionary form is the normalised tokens joined by one U+0020. Otherwise try
   the existing ordered, bounded whole-term lemma forms. Skip a repeat of `normalizedTerm`. The first dictionary key
   with entries is `matchedForm` and supplies all the hits. If all dictionary probes miss, try the existing
-  standard-pointer lookup on `normalizedTerm`, then return a miss if there is no pointer. The capitals gate applies
+  standard-pointer lookup on `normalizedTerm`. After a miss on that probe, try the compound rule (the last rule below)
+  before returning a miss. The capitals gate applies
   only to dictionary lookup. Phrase cues and rendering's same-word comparison use their existing lemma rules.
 . *A preferred label is used by every sender.* Award `sender` +2 once when the query names a sender and either the
   entry is `primary` or the sender is in the entry's existing perspective list. The reason value is the sender ID. An
@@ -49,7 +52,8 @@ are unchanged.
   (`preferred_label` in a full tool row). The short row uses the existing rendered `text`.
 . *Sole referent.* After best-entry selection and referent collapse, a sole referent has `basis: sole-referent` and
   `ruleMargin: 0`. In `prototype-v1` its level is `medium`. In `prototype-v2` its level is `low` if the surviving
-  entry's scoring reasons include `context-mismatch`, regardless of the total score, and `medium` otherwise.
+  entry's scoring reasons include `context-mismatch`, regardless of the total score, and `medium` otherwise. A
+  compound head's basis and level (the last rule below) override this.
 . *A hidden form is not shown.* A hidden label is a search aid (a misspelling, a foreign or internal spelling) and
   keeps matching. Its form is not shown:
 ** Rendering never uses a hidden matched entry as the gloss. The hidden *entry* is not shown, not its spelling: a form
@@ -61,6 +65,36 @@ are unchanged.
    has no `matched` row. `matchedForm`, the `hidden` status reason and `sources` are unchanged.
 ** A hidden label that a curator marked `preferred` for the recipient stays eligible as the preferred form
    (`official`): that is an explicit choice of display form, not a matched search aid.
+. *The head of an unknown compound.* Only when every other step has missed (whole key, lemma or joined forms, standard
+  pointer). The validated `normalizedTerm` must equal its sole token, and every rune in the key must be a Unicode
+  letter. Apply the all-capitals test of the first rule to the original `Query.Term` and skip this rule on an
+  all-capitals input.
+** Try each rune boundary that leaves at least three runes on either side, at most 123 boundaries under A.6. The
+   modifier needs a standalone key with an eligible entry. Probe it intact first, then with one final `s` or `e` removed
+   if at least three runes remain. For each attested modifier, use the first key from the right part's existing ordered
+   lemma candidates that has at least three runes and at least one eligible standalone entry: the *head*.
+** An eligible entry has stored status `primary`, `preferred` or `admitted`, language unset or exactly `nb`, and
+   `abbreviationOf` unset as decoded for the snapshot's schema minor. Hidden, deprecated, derived standard and
+   abbreviation entries are no evidence for either part and are not ranked.
+** Skip unsuccessful boundaries. A fallback requires exactly one distinct head key across successful boundaries. Stop
+   with a miss at the second distinct key.
+** Rank only eligible entries of the selected head key, using the prepared original query, including its term tokens,
+   prefixes and phrase tokens. The modifier adds no token, context or points. Use the ordinary scores, referent
+   collapse, ambiguity, shortlist, ordering and `ruleMargin`. Render the selected entry with its stored form as the
+   given form. The definition and sources describe the head meaning under the ordinary rendering and sourcing rules.
+** Set `matchedForm` to the selected head key after any lemma change, `normalizedTerm` to the whole lookup key and
+   `missing` to false. For every candidate and alternative set `confidence.level` to `low` and `confidence.basis` to
+   the new basis `compound-head`, overriding the ordinary confidence branches, including the sole-referent rule. No
+   field is added.
+** The whole word is still a wanted word. `NewMiss` accepts a true miss or a result whose first candidate has basis
+   `compound-head`; the record uses the whole `normalizedTerm` and the existing miss metadata and excludes the phrase.
+   The MCP handler consults `NewMiss` for each valid result when `OnMiss` is configured and delivers one record per
+   occurrence for which it returns true, in input order, after successful lookup, edition, projection and budget
+   checks. Whole-term matches and pointers produce no record.
+** Both MCP projections carry `matched_form` and the meaning's `confidence.basis` in their existing fields, and the
+   output schema describes `compound-head`. Both tool descriptions tell callers to say that the whole term is unknown
+   and that `matched_form` was looked up as a possible final part, and to explain that part only, with its definition
+   and sources; the short description says it within the existing cap.
 
 The status of a concept's own preferred label is reported as `primary` (formerly `pref`), under both profiles: the
 status names are output vocabulary of the reader and independent of `rulesVersion`.
@@ -90,6 +124,15 @@ Unchanged on purpose:
 * *Hidden forms stop matching.* A misspelling would become a miss and be recorded as a wanted word.
 * *Joining or splitting tokens so that a compact plural and a spaced form meet.* It would merge spellings a
   publisher gave different meanings. The publisher adds the plural as a label.
+* *Only the last part of a compound needs to be known.* More answers, and more wrong ones: any word that happens to end
+  in a known word would be explained by it.
+* *The longest known last part wins when splits disagree.* Disagreement is evidence that the split is a coincidence.
+* *The first part of a compound as a context or cue.* The snapshot has no mapping from a word to a context.
+* *Ordinary confidence for a compound head.* The meaning of the last part is not the meaning of the word.
+* *Tolerating punctuation in abbreviations, and misspellings.* Keep the existing whole-key, joined-token and lemma
+  behaviour. Publishers can index alternate spellings explicitly, including as hidden search aids. The compound rule
+  performs no punctuation folding or typo correction. A spelling that independently satisfies the compound rule may
+  still yield its head.
 
 == Consequences
 
@@ -102,6 +145,8 @@ Unchanged on purpose:
   and other evidence can outweigh them. A contradicted single meaning says `low`.
 * A label whose form has punctuation is reachable by its exact spelling.
 * A misspelling or an internal spelling still finds the meaning without the answer repeating it.
+* A compound of two known parts gets the meaning of its last part, marked `low` and `compound-head`, instead of a miss,
+  and is still counted as a wanted word.
 
 === Negative
 
@@ -110,7 +155,13 @@ Unchanged on purpose:
   with no sender, a scoped `preferred` label loses its lead.
 * A caller no longer sees which hidden spelling matched beyond its own term.
 * The engine carries two profiles until `prototype-v1` is retired.
+* Coincidental splits still pass (a word that is not a compound but is spelled as two known words). The answer is
+  `low`, is marked `compound-head`, and the tool tells the caller to say that the whole word is unknown.
+* A compound whose first part is not in the dictionary stays a miss.
+* A wanted-word record can now accompany an answer with `missing: false`.
 * Rollout is ordered: every host of an edition runs a reader with both profiles before the publisher names
-  `prototype-v2`. An older reader refuses that payload; a refresh store keeps its previous snapshot, and a store
+  `prototype-v2`. Before the publisher names `prototype-v2`, verify that every host runs a reader that loads its
+  current `prototype-v1` snapshot and applies the complete `prototype-v2` profile, including the compound rule, to a
+  `prototype-v2` payload. Accepting the profile name alone does not show that. An older reader refuses that payload; a refresh store keeps its previous snapshot, and a store
   without one stays unavailable. To roll back, republish `prototype-v1` content under a higher sequence and verify
   that the affected hosts have installed it before reverting their readers.
