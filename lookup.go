@@ -104,11 +104,22 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 		return Result{}, err
 	}
 	res := Result{NormalizedTerm: p.normalized, Candidates: []Candidate{}, Alternatives: []Candidate{}, Snapshot: e.meta}
+	v2 := e.v2()
 	var hits []int
-	for _, form := range e.dictionaryForms(&p) {
-		if h, ok := e.words[form]; ok {
-			res.MatchedForm, hits = form, h
-			break
+	if v2 {
+		if hits = e.words[p.normalized]; len(hits) > 0 {
+			res.MatchedForm = p.normalized
+		}
+	}
+	if len(hits) == 0 {
+		for _, form := range e.dictionaryForms(&p, v2) {
+			if v2 && form == p.normalized {
+				continue // probed above
+			}
+			if h, ok := e.words[form]; ok {
+				res.MatchedForm, hits = form, h
+				break
+			}
 		}
 	}
 	if len(hits) == 0 {
@@ -124,7 +135,6 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 		}
 		return res, nil
 	}
-	v2 := e.v2()
 	ranked, cues := e.rank(&p, hits, v2)
 	ambiguous := len(ranked) > 1 && ranked[0].score-ranked[1].score < ambiguityGap
 	short := 1
@@ -155,18 +165,14 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 // v2 reports whether the snapshot names the prototype-v2 rules profile.
 func (e *Engine) v2() bool { return e.meta.RulesVersion == rulesV2 }
 
-// dictionaryForms returns the forms of the term that Lookup tries in the dictionary, in order ("Matching"): under
-// prototype-v1 the whole-term lemma forms; under prototype-v2 the whole key first, then for an all-capitals term only
-// its normalised tokens joined by one space, otherwise the lemma forms, without repeating the whole key.
-func (e *Engine) dictionaryForms(p *preparedQuery) []string {
-	if !e.v2() {
-		return e.vocab.lemmatize(p.term)
+// dictionaryForms returns the term's lemma-based dictionary forms in order ("Matching"): for an all-capitals term
+// under prototype-v2 only its normalised tokens joined by one space, otherwise the whole-term lemma forms. Under
+// prototype-v2 Lookup probes the whole key before these.
+func (e *Engine) dictionaryForms(p *preparedQuery, v2 bool) []string {
+	if v2 && allCapitals(p.term) {
+		return []string{strings.Join(p.termTokens, " ")}
 	}
-	forms := []string{strings.Join(p.termTokens, " ")}
-	if !allCapitals(p.term) {
-		forms = e.vocab.lemmatize(p.term)
-	}
-	return append([]string{p.normalized}, slices.DeleteFunc(forms, func(f string) bool { return f == p.normalized })...)
+	return e.vocab.lemmatize(p.term)
 }
 
 // rank scores the hits, keeps the best entry per concept, collapses concepts by referent and returns the

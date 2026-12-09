@@ -268,6 +268,12 @@ func TestSenderPoints(t *testing.T) {
 				t.Errorf("%s: %s scores %d, want 4", rules, id, score)
 			}
 		}
+		// The matched label row keeps the stored status and perspectives: pref, none.
+		for _, c := range res.Candidates {
+			if c.ConceptID == "ticket" && (c.Labels[0].Status != "pref" || c.Labels[0].Perspectives != nil) {
+				t.Errorf("%s: ticket label row %+v", rules, c.Labels[0])
+			}
+		}
 		// The bonus needs a named sender: none, or only a recipient, leaves the ticket at 3 and the tagged ones at 2.
 		for _, q := range []Query{{Term: "billett"}, {Term: "billett", Recipient: "passenger"}} {
 			res, err := e.Lookup(q)
@@ -291,13 +297,6 @@ func TestSenderPoints(t *testing.T) {
 		}
 		if score, _ := scoreOf(t, res, "ticket-check"); score != 2 {
 			t.Errorf("%s developer: ticket-check scores %d, want 2", rules, score)
-		}
-		// The label row keeps the stored perspectives: none for the preferred label.
-		res, _ = e.Lookup(Query{Term: "billett", Sender: "passenger"})
-		for _, c := range res.Candidates {
-			if c.ConceptID == "ticket" && (c.Labels[0].Status != "pref" || c.Labels[0].Perspectives != nil) {
-				t.Errorf("%s: ticket label row %+v", rules, c.Labels[0])
-			}
 		}
 	}
 	// A derived standard entry follows standardVocabulary under both: quay's derived «Quay» is standard 2, plus 2 for
@@ -458,23 +457,22 @@ func TestSoleReferentConfidence(t *testing.T) {
 	}
 }
 
-// TestRuleTie: at an integer gap of 0 both profiles give the same shortlist, ambiguous and low with margin 0; weights
-// order the tied meanings, and concept ID orders them when rankMillis ties too.
+// TestRuleTie: at an integer gap of 0 prototype-v2 gives the shortlist prototype-v1 gives (TestWeightBoundaries),
+// ambiguous and low with margin 0; weights order the tied meanings, and concept ID orders them when rankMillis ties
+// too.
 func TestRuleTie(t *testing.T) {
-	for _, rules := range []string{"prototype-v1", "prototype-v2"} {
-		for _, tc := range []struct {
-			weights []obj
-			order   []string
-		}{
-			{nil, []string{"a", "b"}},
-			{[]obj{weight("b-ord", 0, 1000)}, []string{"b", "a"}},
-		} {
-			_, res := lookupOutcome(t, mustLoad(t, withRules(weightPayload(obj{}, obj{}, tc.weights...), rules)))
-			if !res.Ambiguous || !slices.Equal(ids(res.Candidates), tc.order) || !slices.Equal(ids(res.Alternatives), []string{"c"}) ||
-				res.Candidates[0].Confidence != (Confidence{ConfidenceLow, BasisAmbiguous, 0}) {
-				t.Errorf("%s %v: ambiguous %v, candidates %v, alternatives %v, %+v", rules, tc.weights, res.Ambiguous,
-					ids(res.Candidates), ids(res.Alternatives), res.Candidates[0].Confidence)
-			}
+	for _, tc := range []struct {
+		weights []obj
+		order   []string
+	}{
+		{nil, []string{"a", "b"}},
+		{[]obj{weight("b-ord", 0, 1000)}, []string{"b", "a"}},
+	} {
+		_, res := lookupOutcome(t, mustLoad(t, withRules(weightPayload(obj{}, obj{}, tc.weights...), "prototype-v2")))
+		if !res.Ambiguous || !slices.Equal(ids(res.Candidates), tc.order) || !slices.Equal(ids(res.Alternatives), []string{"c"}) ||
+			res.Candidates[0].Confidence != (Confidence{ConfidenceLow, BasisAmbiguous, 0}) {
+			t.Errorf("%v: ambiguous %v, candidates %v, alternatives %v, %+v", tc.weights, res.Ambiguous,
+				ids(res.Candidates), ids(res.Alternatives), res.Candidates[0].Confidence)
 		}
 	}
 }

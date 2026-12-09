@@ -62,7 +62,7 @@ reads the environment, logs or keeps mutable package state.
    1.0 payload `documentation` is an unknown member, and in a 1.0 or 1.1 payload `abbreviationOf` is (A.1). Payloads of
    all three minors load.
 ** A minor version adds only optional members that change no permission or scoring semantics. Readers ignore unknown
-   members (A.1). A change that old readers must enforce needs a new major or a required capability.
+   members (A.1).
 ** The schema major is part of every key, so streams of two majors can be published side by side while consumers
    migrate.
 ** *Rules profiles.* For every supported schema minor, `rulesVersion` must be `prototype-v1` or `prototype-v2`,

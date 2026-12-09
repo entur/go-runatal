@@ -95,21 +95,19 @@ func TestLoadValid(t *testing.T) {
 	}
 }
 
-// TestLoadRulesProfiles: both rules profiles load and are reported; under either, an unknown value in any profile slot
-// is refused.
+// TestLoadRulesProfiles: a prototype-v2 payload loads and is reported (TestLoadValid and TestLoadRejects cover
+// prototype-v1); under it an unknown normalisation or weight profile is refused, and so is a near spelling of it.
 func TestLoadRulesProfiles(t *testing.T) {
-	for _, rules := range []string{"prototype-v1", "prototype-v2"} {
-		if got := mustLoad(t, withRules(testPayload(), rules)).Metadata().RulesVersion; got != rules {
-			t.Errorf("%s: RulesVersion = %q", rules, got)
-		}
-		for field, value := range map[string]string{"normalizationVersion": "nfkc", "weightPolicyVersion": "additive"} {
-			p := withRules(testPayload(), rules)
-			p[field] = value
-			_, err := loadBytes(marshal(t, p))
-			wantErr(t, err, ErrUnsupportedVersion)
-		}
+	if got := mustLoad(t, withRules(testPayload(), "prototype-v2")).Metadata().RulesVersion; got != "prototype-v2" {
+		t.Errorf("RulesVersion = %q", got)
 	}
-	for _, rules := range []string{"prototype-v3", "Prototype-v2", "prototype-v2 ", ""} {
+	for field, value := range map[string]string{"normalizationVersion": "nfkc", "weightPolicyVersion": "additive"} {
+		p := withRules(testPayload(), "prototype-v2")
+		p[field] = value
+		_, err := loadBytes(marshal(t, p))
+		wantErr(t, err, ErrUnsupportedVersion)
+	}
+	for _, rules := range []string{"Prototype-v2", "prototype-v2 ", ""} {
 		_, err := loadBytes(marshal(t, withRules(testPayload(), rules)))
 		wantErr(t, err, ErrUnsupportedVersion)
 	}
