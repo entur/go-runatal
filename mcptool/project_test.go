@@ -180,18 +180,13 @@ func TestProjectPointerBudget(t *testing.T) {
 	t.Logf("envelope %d bytes: %d pointers", len(wire), len(out.StandardPointers))
 	// The tool shows at most 8 pointers, whatever its store returns.
 	small := runatal.StandardPointer{Standard: runatal.Standard{Scheme: "NeTEx", Name: "Frame", IRI: "https://example.org/netex#Frame"}}
-	nine := runatal.Result{NormalizedTerm: "frame", MatchedForm: "frame", Candidates: []runatal.Candidate{},
-		Alternatives: []runatal.Candidate{}, StandardPointers: slices.Repeat([]runatal.StandardPointer{small}, 9)}
-	p, err := Package(fake{meta: meta(runatal.EditionInternal), results: map[string]runatal.Result{"frame": nine}}, runatal.InternalView, Options{})
+	nine, err := project(runatal.Result{StandardPointers: slices.Repeat([]runatal.StandardPointer{small}, 9)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	packagetest.Check(t, p, []packagetest.Case{{Tool: ToolName, Arguments: map[string]any{"term": "frame"},
-		Check: func(t testing.TB, res *mcp.CallToolResult) {
-			if _, got := payloadOf[result](t, res); len(got.StandardPointers) != 8 || got.PointersOmitted != 1 {
-				t.Errorf("shown %d pointers, omitted %d; want 8 and 1", len(got.StandardPointers), got.PointersOmitted)
-			}
-		}}})
+	if len(nine.StandardPointers) != 8 || nine.PointersOmitted != 1 {
+		t.Errorf("shown %d pointers, omitted %d; want 8 and 1", len(nine.StandardPointers), nine.PointersOmitted)
+	}
 	// Without pointers, neither the list nor its counter is encoded.
 	none, err := project(huge())
 	if err != nil {

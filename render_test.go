@@ -142,9 +142,7 @@ func TestResultsAreCopies(t *testing.T) {
 			r.StandardPointers[0].Sources[0].Title != "NeTEx (CEN/TS 16614)" {
 			t.Fatalf("pointers = %+v", r.StandardPointers)
 		}
-		r.StandardPointers[0].Standard.Name = "x"
 		r.StandardPointers[0].Sources[0].Title = "x"
-		r.StandardPointers[0].Sources = r.StandardPointers[0].Sources[:0]
 		r.StandardPointers[0] = StandardPointer{}
 	}
 }

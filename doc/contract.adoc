@@ -1232,13 +1232,13 @@ are fact IDs. All are unique. The optional description and its `sourceIDs` are a
 * `standard` (required display text, for example `NeTEx`);
 * optional `name` and `english` (term text) and `definition` (note text);
 * optional `documentation` (schema 1.1): a link to the class's documentation. It is an absolute URL with scheme
-  `https` and a nonempty host, without userinfo. It holds only the characters RFC 3986 allows unescaped (ASCII
-  letters and digits, `-` `.` `_` `~`, `!` `$` `&` `'` `(` `)` `*` `+` `,` `;` `=`, and `:` `/` `?` `#` `[` `]` `@`)
-  and percent escapes of `%` and two hex digits, with at most one `#`; anything else, such as whitespace, `<`, `>`,
-  `"` or `\`, must be percent-escaped. It is at most 1,024 bytes JSON-encoded as `encoding/json` writes it, quotes
-  excluded (`&` counts 6 bytes). Absent or `null` means unset. It is standard
-  content, covered by the bundle's `sourceIDs`, and is served exactly as written. In a 1.0 payload the member is
-  unknown and is not checked or used;
+  `https` and a nonempty host, without userinfo. It holds only the characters RFC 3986 allows unescaped except the
+  square brackets (ASCII letters and digits, `-` `.` `_` `~`, `!` `$` `&` `'` `(` `)` `*` `+` `,` `;` `=`, and `:`
+  `/` `?` `#` `@`) and percent escapes of `%` and two hex digits, with at most one `#`. No raw square brackets, so no
+  IP-literal host; anything else, such as whitespace, `[`, `]`, `<`, `>`, `"` or `\`, must be percent-escaped. It is
+  at most 1,024 bytes JSON-encoded as `encoding/json` writes it, quotes excluded (`&` counts 6 bytes). Absent or
+  `null` means unset. It is standard content, covered by the bundle's `sourceIDs`, and is served exactly as written.
+  In a 1.0 payload the member is unknown and is not checked or used;
 * `sourceIDs` (required; never inherited).
 +
 A bundle with a `name` and a `documentation` that no concept anchors with `exact` or `close` is *eligible* as a

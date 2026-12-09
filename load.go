@@ -670,10 +670,8 @@ func (b *builder) anchors(wc *wireConcept, ci int, c *concept, keys map[string]s
 		switch a.Kind {
 		case "exact":
 			exact = append(exact, s)
-			rec.anchored = true
 		case "close":
 			closeMatches = append(closeMatches, s)
-			rec.anchored = true
 		case "broad", "narrow", "related":
 		default:
 			return at(errUnknownValue, "anchors[%d].kind", i)
@@ -688,6 +686,7 @@ func (b *builder) anchors(wc *wireConcept, ci int, c *concept, keys map[string]s
 		c.standard = &standardName{ref: all[0].rec.ref, association: all[0].sources, content: all[0].rec.sources}
 	}
 	for _, s := range all {
+		s.rec.anchored = true
 		for _, f := range []struct{ field, form string }{{"name", s.rec.ref.Name}, {"english", s.rec.english}} {
 			if f.form == "" {
 				continue
@@ -802,8 +801,9 @@ var (
 	errNotHTTPSLink = errors.New("must be an absolute https URL with a host and no userinfo")
 )
 
-// uriPunctuation is the punctuation RFC 3986 allows unescaped in a URI: unreserved, sub-delims and gen-delims.
-const uriPunctuation = "-._~!$&'()*+,;=:/?#[]@"
+// uriPunctuation is the punctuation RFC 3986 allows unescaped in a URI (unreserved, sub-delims and gen-delims)
+// without the square brackets, which only enclose an IP literal host: a documentation link escapes them.
+const uriPunctuation = "-._~!$&'()*+,;=:/?#@"
 
 // documentation validates a standard's documentation link (schema 1.1) and returns it exactly as written: an
 // absolute https URL with a nonempty host and no userinfo, of ASCII letters, digits, uriPunctuation and valid

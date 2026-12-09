@@ -469,6 +469,7 @@ func TestLoadDocumentation(t *testing.T) {
 	host := "https://" + canary + ".example/"
 	for _, link := range []string{
 		host + "netex/JourneyPattern?a=1&b=%2F#Frame",
+		host + "netex/Quay?index=%5B0%5D",
 		"HTTPS://" + canary + ".example:8443/",
 		host + strings.Repeat("a", 1_024-len(host)),            // 1,024 bytes
 		host + strings.Repeat("&", (1_024-len(host))/6) + "aa", // 1,024 bytes JSON-encoded, as & is &
@@ -501,6 +502,8 @@ func TestLoadDocumentation(t *testing.T) {
 		"angle brackets":          host + "netex/<Quay>",
 		"quotes":                  host + `netex/Quay?profile="rail"`,
 		"second fragment":         host + "netex/Quay#frame#duplicate",
+		"stray bracket":           "https://example.org]/netex/Quay",
+		"IPv6 literal":            "https://[2001:db8::1]/x",
 		"short percent escape":    host + "%4",
 		"over 1,024 bytes":        host + strings.Repeat("a", 1_025-len(host)),
 		"over 1,024 JSON-encoded": host + strings.Repeat("&", (1_024-len(host))/6+1),

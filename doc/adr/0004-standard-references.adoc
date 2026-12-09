@@ -20,12 +20,13 @@ anchoring it.
 == Decision
 
 * *Schema 1.1* adds one optional member, `standards[].documentation`: an absolute URL with scheme `https`, a nonempty
-  host and no userinfo; only ASCII letters, digits, `-._~!$&'()*+,;=:/?#[]@` and valid percent escapes, with at most
-  one `#`; at most 1,024 bytes JSON-encoded without the quotes, the measure of the MCP projection, so a valid link is
-  always shown unchanged. It is served exactly as written, never re-serialised. It is standard content, covered by the
-  bundle's own `sourceIDs`. A violation rejects the snapshot with a field path and a fixed reason, never the link. A
-  reader applies these field rules only when the payload's `schemaMinor` is 1 or higher, where absent or `null` means
-  unset; in a 1.0 payload the member is an unknown member (A.1). The major stays 1 and no capability is required.
+  host and no userinfo; only ASCII letters, digits, `-._~!$&'()*+,;=:/?#@` and valid percent escapes, with at most
+  one `#` and no raw square brackets; at most 1,024 bytes JSON-encoded without the quotes, the measure of the MCP
+  projection, so a valid link is always shown unchanged. It is served exactly as written, never re-serialised. It is
+  standard content, covered by the bundle's own `sourceIDs`. A violation rejects the snapshot with a field path and a
+  fixed reason, never the link. A reader applies these field rules only when the payload's `schemaMinor` is 1 or
+  higher, where absent or `null` means unset; in a 1.0 payload the member is an unknown member (A.1). The major stays
+  1 and no capability is required.
 * *Structured reference.* A meaning with a standard display also carries `standard`: `{scheme, name, iri,
   documentation}`, from the same bundle as `standardName` (the first `exact`, else the first `close` anchor, when it
   has a `name`). `scheme` is the bundle's `standard`; `iri` identifies the class and `documentation` is the link,
