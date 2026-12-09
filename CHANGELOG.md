@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/entur/go-runatal/compare/v0.4.0...v0.5.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* the status of a concept's preferred label is reported as `primary`, not `pref`, in `reasons[].value` and `labels[].status`.
+
+### Features
+
+* add the prototype-v2 rules profile ([#21](https://github.com/entur/go-runatal/issues/21)) ([f3355d5](https://github.com/entur/go-runatal/commit/f3355d5e04295686b2a0e67c7296bfce6ed6201f))
+* do not show hidden forms and name the primary status ([#23](https://github.com/entur/go-runatal/issues/23)) ([bb93570](https://github.com/entur/go-runatal/commit/bb9357067297e2aa7ab80ba48ad47aa562233bb2))
+* explain the head of an unknown compound under prototype-v2 ([#24](https://github.com/entur/go-runatal/issues/24)) ([1ad406b](https://github.com/entur/go-runatal/commit/1ad406b4499f7b4c776a47125ad68cd9755ab554))
+
 ## [0.4.0](https://github.com/entur/go-runatal/compare/v0.3.0...v0.4.0) (2026-12-09)
 
 
