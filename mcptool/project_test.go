@@ -2,6 +2,7 @@ package mcptool
 
 import (
 	"encoding/json"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -107,21 +108,24 @@ func TestProjectTrust(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	packagetest.Check(t, p, []packagetest.Case{{Tool: ToolName, Arguments: map[string]any{"term": "poison"},
-		Check: func(t testing.TB, res *mcp.CallToolResult) {
-			wire, err := json.Marshal(res.StructuredContent)
-			if err != nil {
-				t.Fatal(err)
-			}
-			trust.AssertNoRootSiblings(t, wire, packagetest.EventID)
-			var env struct {
-				UntrustedData any `json:"untrusted_data"`
-			}
-			if err := json.Unmarshal(wire, &env); err != nil {
-				t.Fatal(err)
-			}
-			trust.WalkStrings(env.UntrustedData, func(s string) { trust.AssertNeutralized(t, "untrusted_data", s) })
-		}}})
+	neutral := func(t testing.TB, res *mcp.CallToolResult) {
+		wire, err := json.Marshal(res.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		trust.AssertNoRootSiblings(t, wire, packagetest.EventID)
+		var env struct {
+			UntrustedData any `json:"untrusted_data"`
+		}
+		if err := json.Unmarshal(wire, &env); err != nil {
+			t.Fatal(err)
+		}
+		trust.WalkStrings(env.UntrustedData, func(s string) { trust.AssertNeutralized(t, "untrusted_data", s) })
+	}
+	packagetest.Check(t, p, []packagetest.Case{
+		{Tool: ToolName, Arguments: map[string]any{"terms": []string{"poison"}, "full": true}, Check: neutral},
+		{Tool: ToolName, Arguments: map[string]any{"terms": []string{"poison", "poison"}}, Check: neutral},
+	})
 }
 
 // huge is a result at the engine's bounds: 256 matched referents, every string at its contract maximum (or past its
@@ -205,7 +209,7 @@ func TestProjectPointerBudget(t *testing.T) {
 	if len(sp.Sources) != maxSources || sp.SourcesOmitted != len(src)-maxSources {
 		t.Errorf("sources %d (+%d omitted)", len(sp.Sources), sp.SourcesOmitted)
 	}
-	data, err := json.Marshal(out)
+	data, err := json.Marshal(answer{Results: []any{out}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +293,7 @@ func TestProjectBudget(t *testing.T) {
 		l.ContextsOmitted != 2 {
 		t.Errorf("label IDs %v (+%d), %v (+%d)", l.Perspectives, l.PerspectivesOmitted, l.Contexts, l.ContextsOmitted)
 	}
-	data, err := json.Marshal(out)
+	data, err := json.Marshal(answer{Results: []any{out}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,12 +301,12 @@ func TestProjectBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(wire) > maxEnvelopeBytes || maxEnvelopeBytes >= 50_000 {
-		t.Errorf("envelope is %d bytes, budget %d", len(wire), maxEnvelopeBytes)
+	if len(data) > payloadBytes || len(wire) > maxEnvelopeBytes || maxEnvelopeBytes >= 50_000 {
+		t.Errorf("payload %d bytes (budget %d), envelope %d bytes (budget %d)", len(data), payloadBytes, len(wire), maxEnvelopeBytes)
 	}
 	// The fixture's best meaning at its caps fits with the payload root, its counters included, and a separating
 	// comma, within the contract's conservative field-cap bound for one candidate (doc/contract.adoc, "Output
-	// budget"), which is itself below the payload budget.
+	// budget"), which with the wrapper is itself below the payload budget.
 	const contractBound = 47_446
 	single, err := encodedSize(m)
 	if err != nil {
@@ -314,9 +318,9 @@ func TestProjectBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if root+single+1 > contractBound || contractBound > payloadBytes {
-		t.Errorf("fixture at its caps: payload root %d + one meaning %d bytes exceeds the contract bound %d (payload budget %d)",
-			root, single, contractBound, payloadBytes)
+	if root+single+1 > contractBound || wrapperBytes+contractBound > payloadBytes {
+		t.Errorf("fixture at its caps: payload root %d + one meaning %d bytes exceeds the contract bound %d (wrapper %d, payload budget %d)",
+			root, single, contractBound, wrapperBytes, payloadBytes)
 	}
 	t.Logf("envelope %d bytes: %d candidates, %d alternatives; fixture at its caps: root %d, one meaning %d bytes",
 		len(wire), len(out.Candidates), len(out.Alternatives), root, single)
@@ -325,5 +329,131 @@ func TestProjectBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	packagetest.Check(t, p, []packagetest.Case{{Tool: ToolName, Arguments: map[string]any{"term": "huge"}}})
+	packagetest.Check(t, p, []packagetest.Case{{Tool: ToolName, Arguments: map[string]any{"terms": []string{"huge"}, "full": true}}})
+}
+
+// keys returns the sorted member names of a JSON object.
+func keys(t *testing.T, v any) []string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	return slices.Sorted(maps.Keys(m))
+}
+
+// TestProjectShort: a short row has exactly the fields of the contract's table, at its caps, and counts what it
+// left out.
+func TestProjectShort(t *testing.T) {
+	r := huge()
+	row := projectShort(r)
+	if got, want := keys(t, row), []string{"alternatives", "alternatives_omitted", "ambiguous", "candidates", "candidates_omitted",
+		"matched_form", "missing", "normalized_term", "snapshot"}; !slices.Equal(got, want) {
+		t.Errorf("row fields = %v, want %v", got, want)
+	}
+	if len(row.Candidates) != 1 || row.CandidatesOmitted != 127 || len(row.Alternatives) != 0 || row.AlternativesOmitted != 128 ||
+		row.StandardPointers != nil || row.PointersOmitted != 0 {
+		t.Fatalf("row = %d candidates (+%d), %d alternatives (+%d)", len(row.Candidates), row.CandidatesOmitted, len(row.Alternatives),
+			row.AlternativesOmitted)
+	}
+	m := row.Candidates[0]
+	if got, want := keys(t, m), []string{"concept_id", "confidence", "definition", "sources", "sources_omitted", "text"}; !slices.Equal(got, want) {
+		t.Errorf("candidate fields = %v, want %v", got, want)
+	}
+	if got, want := keys(t, m.Confidence), []string{"basis", "level", "rule_margin"}; !slices.Equal(got, want) {
+		t.Errorf("confidence fields = %v, want %v", got, want)
+	}
+	if len(m.Sources) != 1 || m.SourcesOmitted != 59 {
+		t.Fatalf("sources %d (+%d), want 1 (+59)", len(m.Sources), m.SourcesOmitted)
+	}
+	if got, want := keys(t, m.Sources[0]), []string{"id", "title", "uri"}; !slices.Equal(got, want) {
+		t.Errorf("source fields = %v, want %v", got, want)
+	}
+	if m.ConceptID != strings.Repeat("c", 512) || m.Sources[0].ID != strings.Repeat("s", 512) || m.Sources[0].URI != strings.Repeat("u", 1_024) {
+		t.Error("an ID or link at its contract maximum was dropped")
+	}
+	for field, c := range map[string]struct {
+		v   string
+		max int
+	}{"normalized_term": {row.NormalizedTerm, 512}, "matched_form": {row.MatchedForm, 512}, "text": {m.Text, 256},
+		"definition": {m.Definition, 384}, "source.title": {m.Sources[0].Title, 256}} {
+		trust.AssertWithinJSONBudget(t, field, c.v, c.max+2)
+		if c.v == "" {
+			t.Errorf("%s is empty", field)
+		}
+	}
+	// A pointer hit: the first pointer only, with its first source, and the rest counted.
+	p := huge()
+	p.Candidates, p.Alternatives = nil, nil
+	p.StandardPointers = slices.Repeat([]runatal.StandardPointer{{Standard: *hugeStandard(), Sources: r.Candidates[0].Sources}}, 3)
+	row = projectShort(p)
+	if got, want := keys(t, row), []string{"alternatives", "ambiguous", "candidates", "matched_form", "missing", "normalized_term",
+		"snapshot", "standard_pointers", "standard_pointers_omitted"}; !slices.Equal(got, want) {
+		t.Errorf("pointer row fields = %v, want %v", got, want)
+	}
+	if row.Missing || len(row.Candidates) != 0 || len(row.StandardPointers) != 1 || row.PointersOmitted != 2 {
+		t.Fatalf("pointer row = %+v", row)
+	}
+	sp := row.StandardPointers[0]
+	if got, want := keys(t, sp.Standard), []string{"documentation", "name", "scheme"}; !slices.Equal(got, want) {
+		t.Errorf("standard fields = %v, want %v", got, want)
+	}
+	if sp.Standard.Documentation != hugeStandard().Documentation || len(sp.Sources) != 1 || sp.SourcesOmitted != 59 {
+		t.Errorf("pointer = %+v", sp)
+	}
+	trust.AssertWithinJSONBudget(t, "scheme", sp.Standard.Scheme, 64+2)
+	trust.AssertWithinJSONBudget(t, "name", sp.Standard.Name, 256+2)
+	// The trust corpus is neutralised in a short row too.
+	trust.AssertPayloadNeutralized(t, "short row", projectShort(poisoned()))
+}
+
+// TestShortBudget: ten short rows at their maximum, dictionary hits and pointer hits, all fit the payload and the
+// envelope with the longest event_id, within the bounds the contract states; a full singleton admits one candidate at
+// its maximum and stays within the same budgets.
+func TestShortBudget(t *testing.T) {
+	hit := huge()
+	pointers := huge()
+	pointers.Candidates, pointers.Alternatives = nil, nil
+	pointers.StandardPointers = slices.Repeat([]runatal.StandardPointer{{Standard: *hugeStandard(), Sources: hit.Candidates[0].Sources}}, 8)
+	for name, tc := range map[string]struct {
+		r        runatal.Result
+		rowBound int
+	}{"hit": {hit, 4_690}, "pointer": {pointers, 4_766}} {
+		row := projectShort(tc.r)
+		if n, err := encodedSize(row); err != nil || n > tc.rowBound || n < tc.rowBound-500 {
+			t.Errorf("%s row is %d bytes (%v), want at most %d and near it", name, n, err, tc.rowBound)
+		}
+		out := answer{}
+		for range maxTerms {
+			out.Results = append(out.Results, row)
+		}
+		data, err := json.Marshal(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := json.Marshal(output.Envelope{SchemaVersion: output.SchemaVersion, EventID: strings.Repeat("e", 128), UntrustedData: data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(data) > payloadBytes || len(wire) > maxEnvelopeBytes {
+			t.Errorf("%s: ten rows are %d bytes of payload (budget %d) and %d of envelope (budget %d)", name, len(data), payloadBytes,
+				len(wire), maxEnvelopeBytes)
+		}
+		t.Logf("%s: ten rows, payload %d bytes, envelope %d bytes", name, len(data), len(wire))
+	}
+	full, err := project(hit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(answer{Results: []any{full}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(full.Candidates) == 0 || len(data) > payloadBytes {
+		t.Errorf("full singleton: %d candidates, payload %d bytes (budget %d)", len(full.Candidates), len(data), payloadBytes)
+	}
 }

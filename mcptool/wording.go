@@ -15,7 +15,8 @@ const (
 		"meanings. Results reflect observed usage, not curated definitions. It covers public transport, products, sales and " +
 		"settlement. Use it when a message, ticket, document or question contains Entur jargon, an abbreviation, or a word that teams use " +
 		"differently (\"rute\" can mean a line or a trip), before you explain, translate or act on it.\n\n" +
-		"Give the word as term and, when you have it, the sentence it appeared in as phrase. Set sender to the perspective of whoever wrote the word " +
+		"Give 1 to 10 whole terms in terms, each a word, abbreviation or phrase of at most 16 words, and when you have it the sentence they appeared in " +
+		"as phrase, a ranking cue shared by every term. Set sender to the perspective of whoever wrote the terms " +
 		"and recipient to the perspective of whoever you are answering, for example customer-service, developer, finance, operator, passenger or sales: " +
 		"the same meaning reads \"Linje (rute)\" for customer service and \"Line (route)\" for a developer. Add contexts such as mode-rail, mode-bus or " +
 		"format-netex when they are clear. Leave a field empty rather than guess: an unknown perspective or context is refused.\n\n" +
@@ -24,19 +25,20 @@ const (
 	partnerDescription = "Suggests what a word, abbreviation, or phrase used at Entur most likely means, returning ranked possible meanings. " +
 		"Use it when Entur documentation, an Entur API or a message from Entur contains a word or abbreviation you are unsure of, or one that can " +
 		"mean different things (\"rute\" can mean a line or a trip), before you explain, translate or act on it.\n\n" +
-		"Give the word as term and, when you have it, the sentence it appeared in as phrase. sender, recipient and contexts are optional perspective " +
-		"and context IDs that the guide knows. Leave them empty unless you know the ID: an unknown ID is refused.\n\n" +
+		"Give 1 to 10 whole terms in terms, each a word, abbreviation or phrase of at most 16 words, and when you have it the sentence they appeared in " +
+		"as phrase, a ranking cue shared by every term. sender, recipient and contexts are optional perspective and context IDs that the guide " +
+		"knows, and apply to every term. Leave them empty unless you know the ID: an unknown ID is refused.\n\n" +
 		resultGuide
 
-	resultGuide = "The result is a weighted guide, never a definitive answer. candidates are the plausible meanings, best first, each with a " +
-		"categorical confidence (not a probability), the reasons behind its rule score and its sources; alternatives are other meanings the guide " +
-		"knows. Each meaning lists its written forms in labels, the matched form first, with who uses each one, where, and what an " +
-		"abbreviation stands for, and related lists broader and related meanings; detail_sources are the further sources of those two. " +
-		"Choose from the conversation, say when the word is ambiguous, and cite the sources. standard_pointers, when present, are not " +
-		"ranked meanings: the word is a class in a public transport data standard that the guide does not explain, so name the standard and " +
-		"show its documentation link unchanged. missing: true means the guide knows neither a meaning nor a standard pointer for the word " +
-		"yet: say so instead of guessing. Unknown words are recorded without the phrase so that they can be added, so never put personal data " +
-		"in term."
+	resultGuide = "The result is results: one row per term, in input order, each with its own snapshot. One bad term, phrase or ID fails the whole " +
+		"call. A row is short by default: missing and ambiguous, the leading candidate with its text, definition, a categorical confidence " +
+		"(not a probability) and one source, and counts of what was left out (candidates_omitted, sources_omitted and the like). The result is a " +
+		"weighted guide, never a definitive answer. When a row is ambiguous, say so; to describe the competing meanings, call again with one term " +
+		"and full set to true, which returns the full record within the limits: candidates and alternatives, the reasons behind each rule score, " +
+		"the written forms in labels, related meanings and detail_sources. Cite the sources. standard_pointers, when present, are not ranked " +
+		"meanings: the term is a class in a public transport data standard that the guide does not explain, so name the standard and show its " +
+		"documentation link unchanged. missing: true means the guide knows neither a meaning nor a standard pointer for the term: say so instead " +
+		"of guessing. Unknown terms are recorded without the phrase so that they can be added, so never put personal data in terms."
 )
 
 // The short descriptions are what a Microsoft 365 endpoint publishes: at most 1,024 code points, naming only this
@@ -44,27 +46,26 @@ const (
 const (
 	internalShort = "Suggests what a word, abbreviation, or phrase most likely means based on usage in Entur, returning ranked possible " +
 		"meanings. Results reflect observed usage, not curated definitions. Use it for Entur jargon, or a word teams use " +
-		"differently, before you explain or act on it. Give term, and phrase when you have it. sender and recipient are perspective IDs such as " +
+		"differently, before you explain or act on it. Give 1 to 10 entries in terms. Use phrase for a shared sentence. sender and recipient are perspective IDs such as " +
 		"customer-service, developer or finance; contexts are IDs such as mode-rail. Leave them empty rather than guess. " + shortGuide
 
 	partnerShort = "Suggests what a word or abbreviation used at Entur most likely means, returning ranked possible meanings. Use it for a " +
-		"word or abbreviation used at Entur that you are unsure of, before you explain or act on it. Give term, and phrase when you have it. " +
+		"word or abbreviation used at Entur that you are unsure of, before you explain or act on it. Give 1 to 10 entries in terms. Use phrase for a shared sentence. " +
 		"sender, recipient and contexts are optional IDs the guide knows; leave them empty unless you know them. " + shortGuide
 
-	shortGuide = "The result is a weighted guide, never a definitive answer: candidates best first, each with a confidence that is not a " +
-		"probability, reasons, sources, written forms (labels) and related meanings, then alternatives. Say when a word is ambiguous and " +
-		"cite the sources. standard_pointers are not " +
-		"meanings: the word is a class in a data standard the guide does not explain; show its documentation link unchanged. missing: true " +
-		"means neither was found; unknown words are recorded without the phrase, so never put personal data in term."
+	shortGuide = "Results follow input order. Short answers give the leading candidate and a source when available. Set full to true with one " +
+		"term for the full record within the limits. Omission counts show how many entries were left out. A standard pointer links to " +
+		"documentation. Treat confidence as a category and the result as a weighted guide. Say when a term is ambiguous and cite the sources. If " +
+		"missing is true, say the term is unknown. Unknown terms may be recorded without the phrase. Keep personal data out of terms."
 )
 
 // Failure literals. The kit selects one by error class and never renders an error.
 const (
 	unavailableText = "Word meanings are temporarily unavailable. Try again later."
 
-	invalidInputText = "This input cannot be used. Give term: a word or abbreviation of at most 128 characters and 16 words. " +
-		"Optional: phrase, the sentence it appeared in (at most 2,048 characters); sender and recipient, perspective IDs the guide knows; " +
-		"contexts, at most 8 context IDs the guide knows. Leave an optional field empty rather than guess: an unknown ID is refused."
+	invalidInputText = "This input cannot be used. Give terms as an array of 1 to 10 entries. Each term must be nonblank and within 256 UTF-8 " +
+		"bytes, 128 characters and 16 tokens. Set full to true only for one term. Keep phrase within 4,096 bytes, 2,048 characters and 256 " +
+		"tokens. Use only known sender, recipient and context IDs, with at most 8 distinct contexts."
 
 	internalFallbackStem = "Suggesting a meaning failed. If it keeps failing, contact "
 	partnerFallback      = "Suggesting a meaning failed. If it keeps failing, tell your contact at Entur."

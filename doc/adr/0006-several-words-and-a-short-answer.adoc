@@ -1,0 +1,56 @@
+= 6. Several words per call and a short answer
+
+== Status
+
+Accepted, 2026-12-09.
+
+== Context
+
+`suggest_word_meaning` took one word and returned the full record. An agent that reads a text with ten unfamiliar
+words made ten calls, often at once, and received every candidate, score and reason for each. ADR 0005 makes the
+full record larger: one meaning at its caps can fill the output budget.
+
+== Decision
+
+* *Input.* `terms`, an array of 1 to 10 whole terms, replaces `term`. `phrase`, `sender`, `recipient` and `contexts`
+  apply to every term. `full` is an optional boolean, false by default, allowed only with exactly one term.
+* *Output.* One shape for one and many: `results`, one row per term in input order, each with its own `snapshot`.
+  Every occurrence is looked up, duplicates included.
+* *Short answer*, the default. A row has the flags, the best candidate only (`concept_id`, `text`, `definition`,
+  `confidence`, one source) or the first documentation pointer, and counters for everything left out. The caps are
+  chosen so that ten rows at their maximum fit the output budget: no word is ever left out.
+* *Full answer.* `full: true` with one term returns that row as the full record of ADRs 0004 and 0005, fitted as
+  before.
+* *Failures.* Any invalid term, phrase or ID, an unavailable store or a wrong edition fails the whole call with the
+  fixed literal for its class. Nothing is returned and no miss is recorded.
+* *Misses.* `OnMiss` runs once per missed occurrence, in input order, after every lookup, edition check and
+  projection has succeeded.
+* The engine API is unchanged: the tool calls `Lookup` once per term on the call's goroutine.
+
+This is a breaking change of the tool's wire contract. A client written for `term` gets the invalid-input text,
+which names `terms`; it reads `results[0]` and sets `full: true` for the fields it used.
+
+== Alternatives rejected
+
+* *Accept both `term` and `terms`.* It needs an exactly-one rule, two answer shapes and a full default for old calls.
+* *Per-word errors.* The engine reports a bad term and an unknown ID as the same class, and a per-word reason would
+  put query text or a new error taxonomy in the answer.
+* *Fit words first come, first served, and count the ones left out.* Equal caps make the count unnecessary and the
+  answer predictable.
+* *Full answers for several words.* One full record can fill the budget.
+* *Showing a second candidate's text on an ambiguous short row.* Two meanings can render the same text; `ambiguous`
+  and `candidates_omitted` say that meanings compete, and the full record shows them.
+* *One miss record per call for a repeated word.* The count would depend on how a client groups its lookups.
+
+== Consequences
+
+=== Positive
+
+* Ten words cost one call and a few kilobytes.
+* The short row still lets a model cite a source, see ambiguity and pass `concept_id` to `add_word_suggestion`.
+
+=== Negative
+
+* Every existing client must change its call and its reading of the answer.
+* An ambiguous word needs a second call with `full: true` to name the competing meanings.
+* One bad term fails the whole call.

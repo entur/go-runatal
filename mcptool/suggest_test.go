@@ -237,7 +237,7 @@ func TestSuggestionTool(t *testing.T) {
 				return c
 			}
 			cases := []packagetest.ApprovedCase{
-				{Case: packagetest.Case{Tool: ToolName, Arguments: map[string]any{"term": "rute"}}},
+				{Case: packagetest.Case{Tool: ToolName, Arguments: map[string]any{"terms": []string{"rute"}}}},
 				// Hand-derived from the fixtures: both hold "rute" (concept line) and "spor" (concept quay).
 				approved(map[string]any{"term": "Fjasebillett", "meaning": "En billett for fjas."},
 					runatal.SuggestionInput{Term: "Fjasebillett", Meaning: "En billett for fjas."},
@@ -417,7 +417,7 @@ func TestSuggestionPackage(t *testing.T) {
 	if err != nil || len(p.Tools) != 1 {
 		t.Fatalf("without SaveSuggestion: %d tools, %v", len(p.Tools), err)
 	}
-	packagetest.Check(t, p, []packagetest.Case{{Tool: ToolName, Arguments: map[string]any{"term": "rute"}}})
+	packagetest.Check(t, p, []packagetest.Case{{Tool: ToolName, Arguments: map[string]any{"terms": []string{"rute"}}}})
 
 	if _, err := Package(fake{meta: meta(runatal.EditionInternal)}, runatal.InternalView, Options{SaveSuggestion: save}); err == nil ||
 		!strings.Contains(err.Error(), "SuggestionPreparer") {
@@ -677,7 +677,7 @@ func TestStagingTool(t *testing.T) {
 			fallback := map[runatal.View]string{runatal.InternalView: contractStagingFallbackInternal,
 				runatal.PartnerView: contractStagingFallbackPartner}[v]
 			packagetest.CheckWrites(t, makePackage, []packagetest.Case{
-				{Tool: ToolName, Arguments: map[string]any{"term": "rute"}},
+				{Tool: ToolName, Arguments: map[string]any{"terms": []string{"rute"}}},
 				{Tool: SuggestionToolName, Arguments: map[string]any{"term": "Fjasebillett", "meaning": "En billett for fjas."}, Check: staged},
 				fails(map[string]any{"term": "fjas"}, contractInvalid),
 				fails(map[string]any{"term": "fjas", "meaning": "m", "kind": "term"}, contractInvalid),

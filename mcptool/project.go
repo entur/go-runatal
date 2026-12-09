@@ -12,15 +12,19 @@ import (
 
 // Output budget. Claude Code moves a tool result over 50,000 characters to a file, so the envelope stays at
 // 48 KiB. The projector fills lists only while the payload fits payloadBytes, which leaves envelopeReserve for the
-// envelope root (schema_version, an event_id of at most 128 bytes) and the omitted counters. One meaning at its
-// field and list caps fits payloadBytes with the payload root, and one standard pointer is far below it, so the best
-// candidate and the first pointer are always shown.
+// envelope root (schema_version, an event_id of at most 128 bytes) and the omitted counters. A full row counts the
+// wrapper around it (wrapperBytes). One meaning at its field and list caps fits payloadBytes with the payload root,
+// and one standard pointer is far below it, so the best candidate and the first pointer are always shown. A short
+// row is capped so that ten of them at their maximum fit (doc/contract.adoc, "Output budget"), so no term is ever
+// left out.
 const (
 	maxEnvelopeBytes = 48 * output.KiB
 	envelopeReserve  = 512
 	payloadBytes     = maxEnvelopeBytes - envelopeReserve
 	// maxStringBytes is the kit's per-string backstop. No projected string is longer, so it never cuts one.
 	maxStringBytes = definitionBytes
+	// wrapperBytes is `{"results":[]}`.
+	wrapperBytes = len(`{"results":[]}`)
 )
 
 // List caps. The engine bounds a result by the entries of one form (256); the tool shows the leading ones.
@@ -50,9 +54,41 @@ const (
 	rowTextBytes    = 256   // a label row's form, written-out form and example, a related term, a detail source title
 	languageBytes   = 35    // a language tag
 	queryIDBytes    = 64    // perspective and context IDs
+	shortNoteBytes  = 384   // a short row's definition
 )
 
-// result is the tool's payload, below untrusted_data.
+// answer is the tool's payload, below untrusted_data. A row is a shortRow, or with full set a result; the output
+// schema leaves the row open because the two differ in their required fields.
+type answer struct {
+	Results []any `json:"results" jsonschema:"One row per term, in input order. A short row has missing, ambiguous, the leading candidate or the first standard pointer, the counts of what was left out and the snapshot that answered; with full set, the row is the full record."`
+}
+
+// shortRow is the default row: the flags, the best candidate or the first standard pointer, and counters.
+type shortRow struct {
+	NormalizedTerm      string         `json:"normalized_term"`
+	Missing             bool           `json:"missing"`
+	MatchedForm         string         `json:"matched_form,omitempty"`
+	Ambiguous           bool           `json:"ambiguous"`
+	Candidates          []shortMeaning `json:"candidates"`
+	Alternatives        []shortMeaning `json:"alternatives"`
+	CandidatesOmitted   int            `json:"candidates_omitted,omitempty"`
+	AlternativesOmitted int            `json:"alternatives_omitted,omitempty"`
+	StandardPointers    []pointer      `json:"standard_pointers,omitempty"`
+	PointersOmitted     int            `json:"standard_pointers_omitted,omitempty"`
+	Snapshot            snapshot       `json:"snapshot"`
+}
+
+// shortMeaning is the best candidate of a short row.
+type shortMeaning struct {
+	ConceptID      string     `json:"concept_id"`
+	Text           string     `json:"text"`
+	Definition     string     `json:"definition,omitempty"`
+	Confidence     confidence `json:"confidence"`
+	Sources        []source   `json:"sources"`
+	SourcesOmitted int        `json:"sources_omitted,omitempty"`
+}
+
+// result is the full row of a call with full set.
 type result struct {
 	NormalizedTerm      string    `json:"normalized_term" jsonschema:"The term in lookup form: normalised, case-folded, whitespace collapsed."`
 	Missing             bool      `json:"missing" jsonschema:"True when the guide knows no form of the term and no standard pointer matches. Candidates and alternatives are then empty."`
@@ -161,10 +197,74 @@ type snapshot struct {
 	PublishedAt string `json:"published_at" jsonschema:"Publication time, RFC 3339 in UTC."`
 }
 
-// project builds the payload for r. Strings go through retrieved: Inline for terms, labels and titles, Block for
+func projectSnapshot(m runatal.Metadata) snapshot {
+	return snapshot{
+		Edition:     retrieved.Structural(string(m.Edition), codeBytes),
+		Sequence:    m.Sequence,
+		PublishedAt: retrieved.Structural(m.PublishedAt.UTC().Format(time.RFC3339), codeBytes),
+	}
+}
+
+// projectShort builds the short row for r: the first candidate, or on a pointer hit the first pointer, and the
+// counts of everything else. Its caps are fixed, so it needs no fitting.
+func projectShort(r runatal.Result) shortRow {
+	row := shortRow{
+		NormalizedTerm:      retrieved.Inline(r.NormalizedTerm, termBytes),
+		Missing:             r.Missing,
+		MatchedForm:         retrieved.Inline(r.MatchedForm, termBytes),
+		Ambiguous:           r.Ambiguous,
+		Candidates:          []shortMeaning{},
+		Alternatives:        []shortMeaning{},
+		AlternativesOmitted: len(r.Alternatives),
+		Snapshot:            projectSnapshot(r.Snapshot),
+	}
+	if len(r.Candidates) > 0 {
+		c := r.Candidates[0]
+		m := shortMeaning{
+			ConceptID:  retrieved.Opaque(c.ConceptID, idBytes),
+			Text:       retrieved.Inline(c.Text, rowTextBytes),
+			Definition: retrieved.Block(c.Definition, shortNoteBytes),
+			Confidence: confidence{
+				Level:      retrieved.Structural(string(c.Confidence.Level), codeBytes),
+				Basis:      retrieved.Structural(string(c.Confidence.Basis), codeBytes),
+				RuleMargin: c.Confidence.RuleMargin,
+			},
+		}
+		m.Sources, m.SourcesOmitted = projectShortSources(c.Sources)
+		row.Candidates = append(row.Candidates, m)
+	}
+	row.CandidatesOmitted = len(r.Candidates) - len(row.Candidates)
+	if len(r.StandardPointers) > 0 {
+		sp := r.StandardPointers[0]
+		p := pointer{Standard: standard{
+			Scheme:        retrieved.Structural(sp.Standard.Scheme, codeBytes),
+			Name:          retrieved.Inline(sp.Standard.Name, rowTextBytes),
+			Documentation: retrieved.Opaque(sp.Standard.Documentation, uriBytes),
+		}}
+		p.Sources, p.SourcesOmitted = projectShortSources(sp.Sources)
+		row.StandardPointers = []pointer{p}
+		row.PointersOmitted = len(r.StandardPointers) - 1
+	}
+	return row
+}
+
+// projectShortSources projects the first source, with its ID, title and link, and counts the rest.
+func projectShortSources(ss []runatal.Source) ([]source, int) {
+	out := []source{}
+	if len(ss) > 0 {
+		out = append(out, source{
+			ID:    retrieved.Opaque(ss[0].ID, idBytes),
+			Title: retrieved.Inline(ss[0].Title, rowTextBytes),
+			URI:   retrieved.Opaque(ss[0].URI, uriBytes),
+		})
+	}
+	return out, len(ss) - len(out)
+}
+
+// project builds the full row for r. Strings go through retrieved: Inline for terms, labels and titles, Block for
 // definitions and scope notes, Opaque for IDs and links that must not be rewritten (empty when they cannot be shown
 // exactly), Structural for enumerated values. Lists keep their order and stop at their cap or at the first item
-// that would take the payload past payloadBytes; the counters say how many were left out.
+// that would take the payload past payloadBytes, wrapper included; the counters say how many were left out.
 func project(r runatal.Result) (result, error) {
 	out := result{
 		NormalizedTerm: retrieved.Inline(r.NormalizedTerm, termBytes),
@@ -173,16 +273,13 @@ func project(r runatal.Result) (result, error) {
 		Ambiguous:      r.Ambiguous,
 		Candidates:     []meaning{},
 		Alternatives:   []meaning{},
-		Snapshot: snapshot{
-			Edition:     retrieved.Structural(string(r.Snapshot.Edition), codeBytes),
-			Sequence:    r.Snapshot.Sequence,
-			PublishedAt: r.Snapshot.PublishedAt.UTC().Format(time.RFC3339),
-		},
+		Snapshot:       projectSnapshot(r.Snapshot),
 	}
 	used, err := encodedSize(out)
 	if err != nil {
 		return result{}, err
 	}
+	used += wrapperBytes
 	if out.Candidates, used, err = fit(r.Candidates, maxCandidates, used, projectCandidate); err != nil {
 		return result{}, err
 	}

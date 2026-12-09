@@ -92,8 +92,25 @@ func TestWording(t *testing.T) {
 	}
 	checkPartnerText(t, map[string]string{"title": title, "description": partnerDescription, "short description": partnerShort,
 		"fallback": partnerFallback, "unavailable": unavailableText, "invalid input": invalidInputText,
-		"input schema": schemaText(t, jsonschema.For[input]), "output schema": schemaText(t, jsonschema.For[result])},
+		"input schema": schemaText(t, jsonschema.For[input]), "output schema": schemaText(t, jsonschema.For[answer]),
+		"full row schema": schemaText(t, jsonschema.For[result])},
 		internalFixtureIDs(t, false))
+	// Both views and both lengths tell the caller how to give terms and how to ask for the full record.
+	for name, text := range map[string]string{"internal description": internalDescription, "internal short": internalShort,
+		"partner description": partnerDescription, "partner short": partnerShort} {
+		for _, want := range []string{"1 to 10", "terms", "phrase", "full"} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s lacks %q", name, want)
+			}
+		}
+	}
+	// The literal is the contract's, word for word; it names no query text.
+	const literal = "This input cannot be used. Give terms as an array of 1 to 10 entries. Each term must be nonblank and within 256 UTF-8 bytes, " +
+		"128 characters and 16 tokens. Set full to true only for one term. Keep phrase within 4,096 bytes, 2,048 characters and 256 tokens. " +
+		"Use only known sender, recipient and context IDs, with at most 8 distinct contexts."
+	if invalidInputText != literal {
+		t.Errorf("invalid input text = %q, want %q", invalidInputText, literal)
+	}
 }
 
 // schemaText returns every description in the schema that infer builds, the way the kit infers the tool's schemas.

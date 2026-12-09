@@ -86,6 +86,11 @@ func rute() runatal.Result {
 	}
 }
 
+// rows is the payload of a call: one row per term.
+type rows[R any] struct {
+	Results []R `json:"results"`
+}
+
 // payloadOf decodes a successful call's envelope and returns its event_id and payload.
 func payloadOf[T any](t testing.TB, res *mcp.CallToolResult) (string, T) {
 	t.Helper()
@@ -140,39 +145,74 @@ func TestPackage(t *testing.T) {
 				t.Fatal(err)
 			}
 			fallback := wordingFor(v, "").fallback
+			ten := slices.Repeat([]string{"rute"}, 10)
+			eleven := slices.Repeat([]string{"rute"}, 11)
+			invalid := func(args map[string]any) packagetest.Case {
+				return packagetest.Case{Tool: ToolName, Arguments: args, WantError: true, Check: failsWith(invalidInputText)}
+			}
 			packagetest.Check(t, p, []packagetest.Case{
-				{Tool: ToolName, Arguments: map[string]any{"term": "rute", "sender": "customer-service", "contexts": []string{"mode-bus"}},
+				// A short row: the leading candidate only, by hand from rute().
+				{Tool: ToolName, Arguments: map[string]any{"terms": []string{"rute"}, "sender": "customer-service", "contexts": []string{"mode-bus"}},
 					Check: func(t testing.TB, res *mcp.CallToolResult) {
-						id, got := payloadOf[result](t, res)
+						id, got := payloadOf[rows[shortRow]](t, res)
 						if id != packagetest.EventID {
 							t.Errorf("event_id = %q", id)
 						}
-						want := result{
+						src := source{ID: "src-ordbok", Title: "Enturs ordbok", URI: "https://example.org/ordbok"}
+						want := rows[shortRow]{Results: []shortRow{{
 							NormalizedTerm: "rute", MatchedForm: "rute", Ambiguous: true,
-							Candidates:   []meaning{projectCandidate(rute().Candidates[0]), projectCandidate(rute().Candidates[1])},
-							Alternatives: []meaning{projectAlternative(rute().Alternatives[0])},
-							Snapshot:     snapshot{Edition: string(ed), Sequence: 7, PublishedAt: "2026-11-30T05:00:00Z"},
-						}
+							Candidates: []shortMeaning{{ConceptID: "line", Text: "Linje (rute)", Definition: "En navngitt rute.",
+								Confidence: confidence{Level: "low", Basis: "ambiguous", RuleMargin: 1}, Sources: []source{src}}},
+							Alternatives: []shortMeaning{}, CandidatesOmitted: 1, AlternativesOmitted: 1,
+							Snapshot: snapshot{Edition: string(ed), Sequence: 7, PublishedAt: "2026-11-30T05:00:00Z"},
+						}}}
 						if !equalJSON(t, got, want) {
 							t.Errorf("payload = %+v, want %+v", got, want)
 						}
 					}},
-				{Tool: ToolName, Arguments: map[string]any{"term": "ukjent", "phrase": "hva er ukjent?", "sender": "passenger"},
+				// The full row is the full record of ADRs 0004 and 0005.
+				{Tool: ToolName, Arguments: map[string]any{"terms": []string{"rute"}, "full": true, "sender": "customer-service"},
 					Check: func(t testing.TB, res *mcp.CallToolResult) {
-						_, got := payloadOf[result](t, res)
-						if !got.Missing || len(got.Candidates) != 0 || len(got.Alternatives) != 0 {
+						_, got := payloadOf[rows[result]](t, res)
+						want := rows[result]{Results: []result{{
+							NormalizedTerm: "rute", MatchedForm: "rute", Ambiguous: true,
+							Candidates:   []meaning{projectCandidate(rute().Candidates[0]), projectCandidate(rute().Candidates[1])},
+							Alternatives: []meaning{projectAlternative(rute().Alternatives[0])},
+							Snapshot:     snapshot{Edition: string(ed), Sequence: 7, PublishedAt: "2026-11-30T05:00:00Z"},
+						}}}
+						if !equalJSON(t, got, want) {
+							t.Errorf("payload = %+v, want %+v", got, want)
+						}
+					}},
+				{Tool: ToolName, Arguments: map[string]any{"terms": []string{"ukjent"}, "phrase": "hva er ukjent?", "sender": "passenger"},
+					Check: func(t testing.TB, res *mcp.CallToolResult) {
+						_, got := payloadOf[rows[shortRow]](t, res)
+						if len(got.Results) != 1 || !got.Results[0].Missing || len(got.Results[0].Candidates) != 0 || len(got.Results[0].Alternatives) != 0 {
 							t.Errorf("payload = %+v, want a miss", got)
 						}
 					}},
-				{Tool: ToolName, Arguments: map[string]any{"term": "bad"}, WantError: true, Check: failsWith(invalidInputText)},
-				{Tool: ToolName, Arguments: map[string]any{}, WantError: true, Check: failsWith(invalidInputText)},
-				{Tool: ToolName, Arguments: map[string]any{"term": 5}, WantError: true, Check: failsWith(invalidInputText)},
-				{Tool: ToolName, Arguments: map[string]any{"term": "rute", "audience": "internal"}, WantError: true, Check: failsWith(invalidInputText)},
-				{Tool: ToolName, Arguments: map[string]any{"term": "down"}, WantError: true, Check: failsWith(unavailableText)},
-				{Tool: ToolName, Arguments: map[string]any{"term": "broken"}, WantError: true, Check: failsWith(fallback)},
-				{Tool: ToolName, Arguments: map[string]any{"term": "elsewhere"}, WantError: true, Check: failsWith(fallback)},
+				// One and ten terms give the same shape.
+				{Tool: ToolName, Arguments: map[string]any{"terms": ten}, Check: func(t testing.TB, res *mcp.CallToolResult) {
+					if _, got := payloadOf[rows[shortRow]](t, res); len(got.Results) != 10 {
+						t.Errorf("got %d rows, want 10", len(got.Results))
+					}
+				}},
+				invalid(map[string]any{"terms": []string{"rute", "bad"}}),
+				invalid(map[string]any{"terms": []string{"bad"}}),
+				invalid(map[string]any{}),
+				invalid(map[string]any{"terms": nil}),
+				invalid(map[string]any{"terms": []string{}}),
+				invalid(map[string]any{"terms": eleven}),
+				invalid(map[string]any{"terms": []string{"rute", "rute"}, "full": true}),
+				invalid(map[string]any{"term": "rute"}),
+				invalid(map[string]any{"terms": []string{"rute"}, "term": "rute"}),
+				invalid(map[string]any{"terms": "rute"}),
+				invalid(map[string]any{"terms": []string{"rute"}, "audience": "internal"}),
+				{Tool: ToolName, Arguments: map[string]any{"terms": []string{"down"}}, WantError: true, Check: failsWith(unavailableText)},
+				{Tool: ToolName, Arguments: map[string]any{"terms": []string{"broken"}}, WantError: true, Check: failsWith(fallback)},
+				{Tool: ToolName, Arguments: map[string]any{"terms": []string{"elsewhere"}}, WantError: true, Check: failsWith(fallback)},
 			})
-			// The miss case ran once per endpoint (default and M365).
+			// The miss case ran once per endpoint (default and M365); nothing else missed.
 			want := runatal.Miss{NormalizedTerm: "ukjent", Sender: "passenger", Recipient: "passenger", Edition: ed, Sequence: 7}
 			if len(misses) != 2 {
 				t.Fatalf("got %d misses, want 2", len(misses))
@@ -225,10 +265,10 @@ func TestQueryForwarding(t *testing.T) {
 				t.Fatal(err)
 			}
 			packagetest.Check(t, p, []packagetest.Case{
-				{Tool: ToolName, Arguments: map[string]any{"term": "Xyzzy", "phrase": "et xyzzy i teksten", "sender": "passenger",
+				{Tool: ToolName, Arguments: map[string]any{"terms": []string{"Xyzzy"}, "phrase": "et xyzzy i teksten", "sender": "passenger",
 					"recipient": "developer", "contexts": []string{"mode-rail", "format-netex", "mode-rail"}},
 					Check: func(t testing.TB, res *mcp.CallToolResult) {
-						if _, got := payloadOf[result](t, res); !got.Missing {
+						if _, got := payloadOf[rows[shortRow]](t, res); len(got.Results) != 1 || !got.Results[0].Missing {
 							t.Errorf("payload = %+v, want a miss", got)
 						}
 					}},
@@ -350,8 +390,8 @@ func TestContact(t *testing.T) {
 		t.Fatal(err)
 	}
 	packagetest.Check(t, p, []packagetest.Case{
-		{Tool: ToolName, Arguments: map[string]any{"term": "rute"}},
-		{Tool: ToolName, Arguments: map[string]any{"term": "broken"}, WantError: true,
+		{Tool: ToolName, Arguments: map[string]any{"terms": []string{"rute"}}},
+		{Tool: ToolName, Arguments: map[string]any{"terms": []string{"broken"}}, WantError: true,
 			Check: failsWith("Suggesting a meaning failed. If it keeps failing, contact team-x in #team-x-help.")},
 	})
 }
@@ -424,4 +464,152 @@ func listed(t *testing.T, b *mcpkit.Builder, ep *mcpkit.Endpoint) mcp.Tool {
 		t.Fatalf("tools/list: HTTP %d, %v: %s", rec.Code, err, rec.Body)
 	}
 	return resp.Result.Tools[0]
+}
+
+// script is a store for the batch tests. It answers a term from results, or with a miss named after it, reports
+// errs and answers the terms in other from the other edition. Each answer carries a snapshot of its own: the
+// sequence counts the lookups, as a store that refreshes between two lookups would. The tests call the handler
+// directly, on one goroutine, so that they can count lookups; packagetest runs each case on two endpoints.
+type script struct {
+	edition runatal.Edition
+	results map[string]runatal.Result
+	errs    map[string]error
+	other   map[string]bool
+	got     []runatal.Query
+}
+
+func (s *script) Lookup(q runatal.Query) (runatal.Result, error) {
+	s.got = append(s.got, q)
+	if err, ok := s.errs[q.Term]; ok {
+		return runatal.Result{}, err
+	}
+	r, ok := s.results[q.Term]
+	if !ok {
+		r = runatal.Result{NormalizedTerm: q.Term, Missing: true, Candidates: []runatal.Candidate{}, Alternatives: []runatal.Candidate{}}
+	}
+	r.Snapshot = runatal.Metadata{Edition: s.edition, Sequence: int64(len(s.got)), PublishedAt: time.Date(2026, 11, 30, 5, 0, 0, 0, time.UTC)}
+	if s.other[q.Term] {
+		r.Snapshot.Edition = runatal.EditionInternal
+		if s.edition == runatal.EditionInternal {
+			r.Snapshot.Edition = runatal.EditionPartner
+		}
+	}
+	return r, nil
+}
+
+// batch runs the handler on a script store and returns the answer, the error and the misses handed to OnMiss.
+func batch(t *testing.T, s *script, in input) (answer, []runatal.Miss, error) {
+	t.Helper()
+	var misses []runatal.Miss
+	h := &tool{store: s, edition: s.edition, onMiss: func(_ context.Context, m runatal.Miss) { misses = append(misses, m) }}
+	out, err := h.lookup(t.Context(), nil, in)
+	return out, misses, err
+}
+
+// TestBatch: one and ten terms give the same shape, one row per term in input order, duplicates included, with
+// the shared fields applied to every lookup, and one miss per missed occurrence in the same order.
+func TestBatch(t *testing.T) {
+	shared := input{Phrase: "en setning", Sender: "passenger", Recipient: "developer", Contexts: []string{"mode-rail"}}
+	for _, terms := range [][]string{{"a"}, {"a", "b", "a", "c", "d", "e", "f", "g", "h", "a"}} {
+		s := &script{edition: runatal.EditionPartner}
+		in := shared
+		in.Terms = terms
+		out, misses, err := batch(t, s, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Results) != len(terms) || len(s.got) != len(terms) || len(misses) != len(terms) {
+			t.Fatalf("%d terms: %d rows, %d lookups, %d misses", len(terms), len(out.Results), len(s.got), len(misses))
+		}
+		for i, term := range terms {
+			row, ok := out.Results[i].(shortRow)
+			if !ok || row.NormalizedTerm != term || !row.Missing || row.Snapshot.Sequence != int64(i+1) {
+				t.Errorf("row %d = %+v, want a miss for %q with sequence %d", i, out.Results[i], term, i+1)
+			}
+			q := s.got[i]
+			if q.Term != term || q.Phrase != shared.Phrase || q.Sender != shared.Sender || q.Recipient != shared.Recipient ||
+				!slices.Equal(q.Contexts, shared.Contexts) {
+				t.Errorf("lookup %d = %+v", i, q)
+			}
+			if m := misses[i]; m.NormalizedTerm != term || m.Sequence != int64(i+1) {
+				t.Errorf("miss %d = %+v", i, m)
+			}
+		}
+	}
+}
+
+// TestBatchRefusals: a call with no terms, null terms, eleven terms, or full with two terms is invalid before any
+// lookup.
+func TestBatchRefusals(t *testing.T) {
+	for name, in := range map[string]input{
+		"absent": {}, "empty": {Terms: []string{}}, "eleven": {Terms: slices.Repeat([]string{"a"}, 11)},
+		"full with two": {Terms: []string{"a", "b"}, Full: true},
+	} {
+		s := &script{edition: runatal.EditionPartner}
+		if _, misses, err := batch(t, s, in); !errors.Is(err, runatal.ErrInvalidInput) || len(s.got) != 0 || len(misses) != 0 {
+			t.Errorf("%s: error %v, %d lookups, %d misses", name, err, len(s.got), len(misses))
+		}
+	}
+}
+
+// TestBatchFailures: a failure after a miss withholds every row and every miss, and stops the lookups there.
+func TestBatchFailures(t *testing.T) {
+	for name, tc := range map[string]struct {
+		s    *script
+		want error
+	}{
+		"invalid term":  {&script{errs: map[string]error{"bad": fmt.Errorf("%w: term", runatal.ErrInvalidInput)}}, runatal.ErrInvalidInput},
+		"unknown ID":    {&script{errs: map[string]error{"bad": fmt.Errorf("%w: unknown context", runatal.ErrInvalidInput)}}, runatal.ErrInvalidInput},
+		"unavailable":   {&script{errs: map[string]error{"bad": runatal.ErrUnavailable}}, runatal.ErrUnavailable},
+		"wrong edition": {&script{other: map[string]bool{"bad": true}}, errWrongEdition},
+	} {
+		tc.s.edition = runatal.EditionPartner
+		out, misses, err := batch(t, tc.s, input{Terms: []string{"ukjent", "bad", "never"}})
+		if !errors.Is(err, tc.want) || len(out.Results) != 0 || len(misses) != 0 || len(tc.s.got) != 2 {
+			t.Errorf("%s: error %v, %d rows, %d misses, %d lookups; want %v, none, none, 2", name, err, len(out.Results), len(misses),
+				len(tc.s.got), tc.want)
+		}
+	}
+}
+
+// TestBatchMixed: a miss, an ambiguous hit and a documentation pointer in one call. Each row carries its own
+// snapshot, the ambiguous hit shows one candidate and says it left the rest out, the documentation link is exact and
+// is not a miss, and OnMiss runs once per missed occurrence, in order, without the phrase.
+func TestBatchMixed(t *testing.T) {
+	const docs = "https://example.org/netex/JourneyPattern?view=class&lang=en"
+	src := runatal.Source{ID: "netex", Title: "NeTEx", URI: "https://example.org/netex"}
+	pointer := runatal.Result{NormalizedTerm: "journeypattern", Candidates: []runatal.Candidate{}, Alternatives: []runatal.Candidate{},
+		StandardPointers: []runatal.StandardPointer{
+			{Standard: runatal.Standard{Scheme: "NeTEx", Name: "JourneyPattern", Documentation: docs}, Sources: []runatal.Source{src, src}},
+			{Standard: runatal.Standard{Scheme: "Transmodel", Name: "JourneyPattern"}}}}
+	s := &script{edition: runatal.EditionInternal, results: map[string]runatal.Result{"rute": rute(), "JourneyPattern": pointer}}
+	out, misses, err := batch(t, s, input{Terms: []string{"ukjent", "rute", "JourneyPattern", "ukjent"}, Phrase: "hemmelig setning"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := func(n int64) snapshot {
+		return snapshot{Edition: "internal", Sequence: n, PublishedAt: "2026-11-30T05:00:00Z"}
+	}
+	got := make([]shortRow, len(out.Results))
+	for i, r := range out.Results {
+		got[i] = r.(shortRow)
+	}
+	if len(got) != 4 || !got[0].Missing || got[0].Snapshot != snap(1) || !got[3].Missing || got[3].Snapshot != snap(4) {
+		t.Fatalf("rows = %+v", got)
+	}
+	if r := got[1]; r.Missing || !r.Ambiguous || len(r.Candidates) != 1 || r.Candidates[0].ConceptID != "line" || r.CandidatesOmitted != 1 ||
+		r.AlternativesOmitted != 1 || len(r.Alternatives) != 0 || r.Snapshot != snap(2) {
+		t.Errorf("ambiguous row = %+v", r)
+	}
+	r := got[2]
+	if r.Missing || r.Ambiguous || len(r.Candidates) != 0 || len(r.StandardPointers) != 1 || r.PointersOmitted != 1 || r.Snapshot != snap(3) ||
+		r.StandardPointers[0].Standard.Documentation != docs || len(r.StandardPointers[0].Sources) != 1 || r.StandardPointers[0].SourcesOmitted != 1 {
+		t.Errorf("pointer row = %+v", r)
+	}
+	if len(misses) != 2 || misses[0].Sequence != 1 || misses[1].Sequence != 4 || misses[0].NormalizedTerm != "ukjent" {
+		t.Fatalf("misses = %+v, want the two missed occurrences in order", misses)
+	}
+	if raw, _ := json.Marshal(misses); strings.Contains(string(raw), "hemmelig") {
+		t.Errorf("a miss holds the phrase: %s", raw)
+	}
 }
