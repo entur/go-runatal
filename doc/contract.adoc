@@ -525,7 +525,9 @@ The library stores nothing. A host that records misses:
   counts per normalised term may be kept longer.
 
 `mcptool` hands each miss to the host through `Options.OnMiss` ("MCP tools"); the host writes it as one structured
-event, `runatal_miss`.
+event, `runatal_miss`. A call with several terms gives one record per missed occurrence, repeats included, so counts do
+not depend on how a client groups its lookups. A call that fails before the callbacks are dispatched gives none; a
+callback that panics fails the call, and callbacks that ran before it stay run.
 
 == Word suggestions
 
@@ -965,9 +967,11 @@ Both tools answer from the installed snapshot and reach nothing else.
 
 [cols="1,5"]
 |===
-| `OnMiss` | `func(ctx, runatal.Miss)`. Receives the record of every lookup that misses, built with `NewMiss`, with the
-call's context, synchronously, before the result is returned. It must not block. A panic fails the call with the
-fallback text. Nil drops misses. The host's obligations are in "Missing words".
+| `OnMiss` | `func(ctx, runatal.Miss)`. Receives the record of every looked-up term that misses, built with `NewMiss`,
+with the call's context, synchronously, in input order, after every term has been answered and before the result is
+returned ("Misses" below). It must not block. A panic fails the call with the fallback text, and callbacks that ran
+before it stay run. Nil drops misses. The host's
+obligations are in "Missing words".
 | `SaveSuggestion` | `func(ctx, runatal.Suggestion) error`. The sink of "Word suggestions"; setting it declares
 `add_word_suggestion`, which requires approval ("Approval"). It runs on the call's goroutine, in the plan's `Commit`
 after the approval verified, and must honour `ctx`.
@@ -984,15 +988,81 @@ The zero `Options` is valid.
 
 === `suggest_word_meaning` input
 
-The arguments mirror `runatal.Query`: `term` (required), `phrase`, `sender`, `recipient` and `contexts`. The kit infers
-the input schema from the Go type, with a description per field, and refuses unknown properties. There are no enums:
-perspectives and contexts are snapshot data, the partner edition has fewer, and the schema is frozen at registration.
-The engine checks every ID and limit ("Text handling").
+[cols="1,4"]
+|===
+| `terms` | Required. An array of 1 to 10 strings. Each entry is a whole term and may hold several words. Each must be
+nonblank after normalisation and within the term limits of "Query validation" (256 UTF-8 bytes, 128 code points, 16
+tokens). An absent, null or empty array is invalid, and so is an eleventh entry.
+| `phrase` | Optional. The sentence the terms appeared in; a ranking cue shared by every term. At most 4,096 bytes, 2,048
+code points and 256 tokens.
+| `sender`, `recipient`, `contexts` | Optional. Known perspective and context IDs and the existing defaults, at most
+eight distinct context IDs. They apply to every term.
+| `full` | Optional boolean, false by default. `true` is allowed only with exactly one term and returns the full row
+("Projection").
+|===
+
+The kit infers the input schema from the Go type, with a description per field, freezes it at registration and refuses
+unknown properties, the former `term` included. There are no enums: perspectives and contexts are snapshot data, the
+partner edition has fewer, and the schema is frozen at registration. The handler checks the number of terms and `full`
+before any lookup. The engine checks every ID and limit ("Text handling").
+
+The handler looks up each entry, duplicates and entries that normalise alike included, with `Lookup(Query)`,
+sequentially, in input order, on the call's goroutine. The shared fields go into every query.
 
 === Projection
 
-The result is a projection of `runatal.Result` in snake_case, below the kit's `untrusted_data`. The envelope root,
-`event_id` included, is the host's; the payload has no `event_id`.
+The payload is `{"results": [...]}`, below the kit's `untrusted_data`, for both projections. It has exactly one row
+per entry of `terms`, in input order: the position identifies the entry even when its normalised term is shared or cut.
+Each row is a projection of the `runatal.Result` of its own lookup in snake_case, and carries the `snapshot` of the
+engine that answered it, which can differ between rows when a store refreshes during the call. The `results` array has
+no counter of omitted rows: every term fits in short form. The envelope root, `event_id` included, is the host's; the
+payload has no `event_id`. A short row and a full row have one type, and the published output schema describes it: in
+a meaning, `preferred_label`, `rule_score`, `observed`, `editorial`, `rank_millis`, `reasons`, `labels`, `related` and
+`detail_sources` are optional members. A short row leaves them out; a full row always has them, including an empty
+`preferred_label`, zero scores and empty arrays.
+
+A row is *short* by default, for any number of terms. With `full: true` and one term it is *full*.
+
+=== Short row
+
+[cols="2,3"]
+|===
+| Field | Treatment and cap (JSON-encoded bytes, quotes excluded)
+
+| `normalized_term`, `matched_form` | Inline, 512 each. `matched_form` is omitted when empty.
+| `missing`, `ambiguous` | The engine's booleans, whatever candidate or pointer is shown.
+| `candidates`, `alternatives` | Both always present. `candidates` holds at most the first ranked candidate;
+`alternatives` is empty.
+| `candidates_omitted`, `alternatives_omitted` | The eligible list length minus the emitted length (`alternatives_omitted` is
+the number of alternatives); omitted when 0.
+| `candidates[].concept_id` | Opaque, 512; `""` when it cannot be shown exactly. A caller leaves an empty one out of a
+suggestion.
+| `candidates[].text`, `candidates[].definition` | Inline 256 and Block 384. `definition` is omitted when empty.
+| `candidates[].confidence.level`, `.basis` | Structural, 64 each.
+| `candidates[].confidence.rule_margin` | Integer.
+| `standard_pointers`, `standard_pointers_omitted` | The first pointer in engine order, and the number of the remaining
+pointers; each omitted when empty or 0. A pointer hit has `missing: false`, `ambiguous: false` and empty `candidates`
+and `alternatives`.
+| `standard_pointers[].standard.scheme`, `.name`, `.documentation` | Structural 64, Inline 256 and Opaque 1,024. The
+documentation link is shown as published.
+| `sources`, `sources_omitted` (candidate and pointer) | `sources` is always an array of at most the first source in
+its existing order; `sources_omitted` counts the rest and is omitted when 0.
+| `sources[].id`, `.title`, `.uri` | Opaque 512 (`""` when it cannot be shown exactly), Inline 256, and Opaque 1,024
+(omitted when empty).
+| `snapshot.edition`, `snapshot.published_at` | Structural, 64 each; the time is UTC RFC 3339 at whole seconds.
+| `snapshot.sequence` | Integer.
+|===
+
+A short row has no `preferred_label`, `scope`, scores, reasons, labels, related meanings or detail sources, no
+`standard_name`, `standard`, `audience`, `classification` or `iri`, and no second candidate or alternative: an
+ambiguous row says so with `ambiguous` and `candidates_omitted`, and `full: true` includes the competing meanings
+within its list and byte limits. When rivals still do not fit, the full row has `candidates_omitted` and the caller
+reports the ambiguity and the omitted count.
+
+=== Full row
+
+The full row is the full record of ADRs 0004 and 0005, in the tables below. All its strings go through `retrieved`,
+including the formatted publication time (Structural, 64).
 
 Every string from the snapshot passes through go-mcpkit's `retrieved` package. Caps are JSON-encoded bytes, quotes
 excluded. `Inline` collapses whitespace and unsafe characters to one space and ends a cut value with `[truncated]`
@@ -1097,22 +1167,43 @@ A standard pointer has `standard`, and `sources` and `sources_omitted` as a mean
 * The envelope is at most 48 KiB (49,152 bytes). The kit's per-string backstop is 4,096 bytes, which no projected
   string exceeds.
 * The payload budget is 48,640 bytes: 512 bytes are reserved for the envelope root, an `event_id` of at most 128 bytes
-  and the omitted counters.
+  and the omitted counters. The wrapper `{"results":[]}`, its separators and every optional member name and omission
+  counter are charged inside the payload, with compact JSON sizing. The payload is measured from its encoding before
+  any miss is handed over; a payload past the budget fails the call with the fallback text.
 * Lists keep their order. `reasons` stop at 8 and `sources` at 5 per meaning or pointer; `labels` at 6 (1 in an
   alternative), `related` at 6 (0 in an alternative) and `detail_sources` at 5 per meaning; `perspectives` at 8 and
   `contexts` at 4 per label row. Meanings are fitted whole: `candidates`, then `alternatives`, stop at 8 each, or at
   the first meaning whose encoding (plus a separating comma) would take the payload past its budget.
   `standard_pointers` then stop at 8, or at the first pointer that would; the first pointer also counts the member
-  name, its brackets and its comma. The counters say how many were left out.
+  name, its brackets and its comma. The counters say how many were left out. Before fitting, each omitted counter is
+  charged at the full length of its list, which bounds its final encoding as fitting only lowers it: the counters
+  never take the payload past its budget.
 * The first candidate fits at the stated caps. A conservative bound in compact JSON charges every field at its cap
   with its quotes, every optional field and 20 characters for every integer, omitted counters included. The payload
   root with its counters is at most 1,422 bytes. A meaning with its existing fields, five sources, its new counters and
   empty new lists is at most 22,050 bytes, and its `standard` member at most 3,135 bytes. Six label rows add
   `6 × 1,945 + 5 = 11,675` bytes (a row is at most `1,143 + 12 × 66 + 10 = 1,945`), six relations
   `6 × 869 + 5 = 5,219` and five detail sources `5 × 788 + 4 = 3,944`. With one separating comma, one candidate and
-  the root take at most `1,422 + 22,050 + 3,135 + 11,675 + 5,219 + 3,944 + 1 = 47,446` bytes, below the 48,640-byte
-  payload budget. One pointer at its caps is far below the budget. So the best candidate and the first pointer are
-  always shown; later meanings fit only within the remaining budget.
+  the root take at most `1,422 + 22,050 + 3,135 + 11,675 + 5,219 + 3,944 + 1 = 47,446` bytes, and with the 14-byte
+  wrapper of a full singleton 47,460, below the 48,640-byte payload budget. One pointer at its caps is far below the
+  budget. So the best candidate and the first pointer are always shown; later meanings fit only within the remaining
+  budget.
+* A short row fits at its caps, so ten rows always fit and no term is left out. The bounds, at 20 bytes per integer:
++
+[cols="3,1"]
+|===
+| Case | Payload bytes
+
+| A short dictionary row: 1,422 for the shared members and the first candidate's 3,268 | 4,690
+| A short pointer row: 1,422 and the pointer member and counter's 3,344 | 4,766
+| Ten short rows, wrapper and commas: 14 + 10 × 4,766 + 9 | 47,683
+| A full singleton with one candidate at its caps and a separator: 14 + 47,446 | 47,460
+| A full singleton with its first pointer, the string backstop for the three non-documentation standard fields and five
+rich sources: 14 + 26,121 | 26,135
+|===
++
+The full payload can reach 48,640 with further fitted items. The wrapper is part of the budget a full row fills: a full
+row's first candidate or first pointer is always shown.
 * In the tool, a label row or relation can therefore be shown while its source is only counted in
   `detail_sources_omitted` or `sources_omitted`; the Go result always has both lists in full.
 
@@ -1125,10 +1216,10 @@ Each failure is a fixed literal, chosen by error class. No error, query or snaps
 | Class | Text
 
 | `ErrUnavailable` | "Word meanings are temporarily unavailable. Try again later."
-| `ErrInvalidInput`, go-mcpkit's `output.ErrInvalidArgument` | "This input cannot be used. Give term: a word or
-abbreviation of at most 128 characters and 16 words. Optional: phrase, the sentence it appeared in (at most 2,048
-characters); sender and recipient, perspective IDs the guide knows; contexts, at most 8 context IDs the guide knows.
-Leave an optional field empty rather than guess: an unknown ID is refused."
+| `ErrInvalidInput`, go-mcpkit's `output.ErrInvalidArgument` | "This input cannot be used. Give terms as an array of 1
+to 10 entries. Each term must be nonblank and within 256 UTF-8 bytes, 128 characters and 16 tokens. Set full to true only
+for one term. Keep phrase within 4,096 bytes, 2,048 characters and 256 tokens. Use only known sender, recipient and
+context IDs, with at most 8 distinct contexts."
 | Fallback, internal view | "Suggesting a meaning failed. If it keeps failing, contact <contact>."
 | Fallback, partner view | "Suggesting a meaning failed. If it keeps failing, tell your contact at Entur."
 |===
@@ -1136,12 +1227,27 @@ Leave an optional field empty rather than guess: an unknown ID is refused."
 `<contact>` is `Options.Contact`, or `the team that runs this service` when it is empty. The failures of
 `add_word_suggestion` are in "Word suggestions".
 
+The shape of the request and the number of terms are checked before any lookup. An invalid term, an invalid shared
+phrase, an unknown perspective or context ID, an unavailable store or a result from the wrong edition fails the whole
+call, at the first lookup or edition error: later terms are not looked up. The engine reports a bad term and an unknown
+ID as the same class, so no failure tells which term or ID was at fault. Every row and every pending `OnMiss` call is
+withheld on any input, lookup, edition or projection failure. The literal is chosen by error class, or is the fallback;
+no error, query or snapshot text is interpolated. A callback panic, a wrong edition and a payload past its budget use
+the fallback.
+
 *Edition guard.* A result, or a prepared suggestion, from another edition than the view's fails the call with the
-fallback text. Nothing from it is shown, recorded as a miss or saved. A store already refuses a snapshot of the wrong
+fallback text. Nothing from it, or from any other term of the call, is shown, recorded as a miss or saved. The guard
+runs on each result before its row is projected or its miss prepared. A store already refuses a snapshot of the wrong
 edition; this catches a store built for one view passed to `Package` with the other.
 
-*Misses.* For a result with `missing: true`, the handler builds the record with `NewMiss` and passes it to `OnMiss`
-after the edition guard, before returning the result. A result with standard pointers is not a miss.
+*Misses.* For each looked-up term whose result has `missing: true`, the handler prepares one record with `NewMiss`
+from the query, its result and the lookup time. After every lookup, edition check and projection has succeeded and the
+payload is within budget, it passes the records to `OnMiss` synchronously, in input order, before returning the result.
+A term given twice, or in two forms that normalise alike, and missed each time, gives one record per occurrence: the
+count then does not depend on how a client groups its lookups, and each record keeps the snapshot sequence of its own
+lookup. The record carries the result's normalised term and snapshot identifiers and the existing time, perspective and
+context fields, never the phrase. A result with standard pointers is not a miss. A nil `OnMiss` drops the records. A
+callback panic fails the call, and callbacks that already ran stay run.
 
 === Wording
 
@@ -1164,12 +1270,25 @@ empty unless known.
 
 In both views:
 
-* The description says that the result is a weighted guide, never a definitive answer; that confidence is not a
-  probability; that each meaning lists its written forms in `labels` and its broader and related meanings in
-  `related`; to say when a word is ambiguous and to cite the sources; that `standard_pointers` are not ranked meanings
-  but classes of a data standard that the guide does not explain, whose documentation link is to be shown; that
-  `missing: true` means neither a meaning nor a standard pointer was found; and that unknown words are recorded
-  without the phrase, so personal data must never be put in `term`.
+* The description explains `terms` as 1 to 10 whole terms of at most 16 words each, `phrase` as a ranking cue shared
+  by every term, and that `sender`, `recipient` and `contexts` apply to every term and are refused when unknown.
+* The description says that the result is `results`, one row per term in input order with its own snapshot; that a
+  bad term, phrase or ID fails the whole call; that a row is short by default, with the leading candidate, a
+  categorical confidence (not a probability), one source and counts of what was left out; that the result is a weighted
+  guide, never a definitive answer; to say when a row is ambiguous and to call again with one term and `full: true` to
+  describe the competing meanings, which also gives the reasons behind each rule score, the written forms in `labels`,
+  the related meanings and the `detail_sources`, within the full row's list and byte limits; to report the ambiguity
+  and `candidates_omitted` when the rivals still do not fit; to cite the sources; that `standard_pointers` are not ranked meanings
+  but classes of a data standard that the guide does not explain, whose documentation link is to be shown unchanged;
+  that `missing: true` means neither a meaning nor a standard pointer was found; and that unknown terms are recorded
+  without the phrase, so personal data must never be put in `terms`.
+* The short description gives the input sentence "Give 1 to 10 entries in terms. Use phrase for a shared sentence." in
+  place of the long explanation, then the view's optional-ID guidance, then: "Results follow input order. Short answers
+  give the leading candidate and a source when available. Set full to true with one term for the full record within the
+  limits. Omission counts show how many entries were left out. A standard pointer links to documentation. Treat
+  confidence as a category and the result as a weighted guide. Say when a term is ambiguous and cite the sources. If
+  missing is true, say the term is unknown. Unknown terms may be recorded without the phrase. Keep personal data out of
+  terms." It is 1,008 code points for the internal view and 889 for the partner view.
 * Each tool has a short description for Microsoft 365 endpoints of at most 1,024 code points that names only that tool.
 * No client-visible text (title, description, failure text or schema description) names Runatal or any team, channel
   or product. A team and channel come only from `Options.Contact`. A host that wants to name its own

@@ -12,15 +12,19 @@ import (
 
 // Output budget. Claude Code moves a tool result over 50,000 characters to a file, so the envelope stays at
 // 48 KiB. The projector fills lists only while the payload fits payloadBytes, which leaves envelopeReserve for the
-// envelope root (schema_version, an event_id of at most 128 bytes) and the omitted counters. One meaning at its
-// field and list caps fits payloadBytes with the payload root, and one standard pointer is far below it, so the best
-// candidate and the first pointer are always shown.
+// envelope root (schema_version, an event_id of at most 128 bytes) and the omitted counters. A full row counts the
+// wrapper around it (wrapperBytes). One meaning at its field and list caps fits payloadBytes with the payload root,
+// and one standard pointer is far below it, so the best candidate and the first pointer are always shown. A short
+// row is capped so that ten of them at their maximum fit (doc/contract.adoc, "Output budget"), so no term is ever
+// left out.
 const (
 	maxEnvelopeBytes = 48 * output.KiB
 	envelopeReserve  = 512
 	payloadBytes     = maxEnvelopeBytes - envelopeReserve
 	// maxStringBytes is the kit's per-string backstop. No projected string is longer, so it never cuts one.
 	maxStringBytes = definitionBytes
+	// wrapperBytes is `{"results":[]}`.
+	wrapperBytes = len(`{"results":[]}`)
 )
 
 // List caps. The engine bounds a result by the entries of one form (256); the tool shows the leading ones.
@@ -50,9 +54,16 @@ const (
 	rowTextBytes    = 256   // a label row's form, written-out form and example, a related term, a detail source title
 	languageBytes   = 35    // a language tag
 	queryIDBytes    = 64    // perspective and context IDs
+	shortNoteBytes  = 384   // a short row's definition
 )
 
-// result is the tool's payload, below untrusted_data.
+// answer is the tool's payload, below untrusted_data. A row is a result, short by default and full with full set; the
+// two share one type, and a short row leaves the full-only members of its meaning out.
+type answer struct {
+	Results []result `json:"results" jsonschema:"One row per term, in input order. A short row has missing, ambiguous, the leading candidate or the first standard pointer, the counts of what was left out and the snapshot that answered; with full set, the row is the full record."`
+}
+
+// result is one row: short, or with full set the full record.
 type result struct {
 	NormalizedTerm      string    `json:"normalized_term" jsonschema:"The term in lookup form: normalised, case-folded, whitespace collapsed."`
 	Missing             bool      `json:"missing" jsonschema:"True when the guide knows no form of the term and no standard pointer matches. Candidates and alternatives are then empty."`
@@ -85,26 +96,26 @@ type standard struct {
 type meaning struct {
 	ConceptID      string     `json:"concept_id" jsonschema:"Stable ID of the meaning. Empty when it cannot be shown exactly."`
 	Text           string     `json:"text" jsonschema:"The answer rendered for the recipient, for example Linje (rute)."`
-	PreferredLabel string     `json:"preferred_label" jsonschema:"The recipient's preferred word for this meaning."`
-	StandardName   string     `json:"standard_name,omitempty" jsonschema:"The name in a public transport data standard, when there is one."`
-	Standard       *standard  `json:"standard,omitempty" jsonschema:"The standard class standard_name names, with its documentation link when there is one."`
+	PreferredLabel *string    `json:"preferred_label,omitempty" jsonschema:"The recipient's preferred word for this meaning. Full record only."`
+	StandardName   string     `json:"standard_name,omitempty" jsonschema:"The name in a public transport data standard, when there is one. Full record only."`
+	Standard       *standard  `json:"standard,omitempty" jsonschema:"The standard class standard_name names, with its documentation link when there is one. Full record only."`
 	Definition     string     `json:"definition,omitempty" jsonschema:"Definition, in Norwegian Bokmål."`
-	Scope          string     `json:"scope,omitempty" jsonschema:"When the meaning applies, in Norwegian Bokmål."`
+	Scope          string     `json:"scope,omitempty" jsonschema:"When the meaning applies, in Norwegian Bokmål. Full record only."`
 	Confidence     confidence `json:"confidence"`
-	RuleScore      int        `json:"rule_score" jsonschema:"Integer score from the lookup rules. Ambiguity and the shortlist come from it."`
-	Observed       int        `json:"observed" jsonschema:"Observed-use weight, 0 to 1000."`
-	Editorial      int        `json:"editorial" jsonschema:"Editorial weight, 0 to 1000."`
-	RankMillis     int        `json:"rank_millis" jsonschema:"The rule score with the weights as a tie-break, in thousandths. Lists are ordered by it."`
-	Reasons        []reason   `json:"reasons" jsonschema:"What made up the rule score."`
+	RuleScore      *int       `json:"rule_score,omitempty" jsonschema:"Integer score from the lookup rules. Ambiguity and the shortlist come from it. Full record only."`
+	Observed       *int       `json:"observed,omitempty" jsonschema:"Observed-use weight, 0 to 1000. Full record only."`
+	Editorial      *int       `json:"editorial,omitempty" jsonschema:"Editorial weight, 0 to 1000. Full record only."`
+	RankMillis     *int       `json:"rank_millis,omitempty" jsonschema:"The rule score with the weights as a tie-break, in thousandths. Lists are ordered by it. Full record only."`
+	Reasons        []reason   `json:"reasons,omitzero" jsonschema:"What made up the rule score. Full record only."`
 	ReasonsOmitted int        `json:"reasons_omitted,omitempty" jsonschema:"Reasons left out. Absent means none."`
 	Sources        []source   `json:"sources" jsonschema:"Sources this meaning rests on."`
 	SourcesOmitted int        `json:"sources_omitted,omitempty" jsonschema:"Sources left out to keep the result small. Absent means none."`
 
-	Labels               []label        `json:"labels" jsonschema:"The written forms of this meaning: the form that matched first, then the others. An alternative shows only the matched form."`
+	Labels               []label        `json:"labels,omitzero" jsonschema:"The written forms of this meaning: the form that matched first, then the others. An alternative shows only the matched form. Full record only."`
 	LabelsOmitted        int            `json:"labels_omitted,omitempty" jsonschema:"Written forms left out. Absent means none."`
-	Related              []related      `json:"related" jsonschema:"Related meanings: broader ones and related ones. Empty for an alternative."`
+	Related              []related      `json:"related,omitzero" jsonschema:"Related meanings: broader ones and related ones. Empty for an alternative. Full record only."`
 	RelatedOmitted       int            `json:"related_omitted,omitempty" jsonschema:"Related meanings left out. Absent means none."`
-	DetailSources        []detailSource `json:"detail_sources" jsonschema:"Further sources behind labels and related that are not in sources."`
+	DetailSources        []detailSource `json:"detail_sources,omitzero" jsonschema:"Further sources behind labels and related that are not in sources. Full record only."`
 	DetailSourcesOmitted int            `json:"detail_sources_omitted,omitempty" jsonschema:"Detail sources left out. Absent means none."`
 }
 
@@ -161,10 +172,74 @@ type snapshot struct {
 	PublishedAt string `json:"published_at" jsonschema:"Publication time, RFC 3339 in UTC."`
 }
 
-// project builds the payload for r. Strings go through retrieved: Inline for terms, labels and titles, Block for
+func projectSnapshot(m runatal.Metadata) snapshot {
+	return snapshot{
+		Edition:     retrieved.Structural(string(m.Edition), codeBytes),
+		Sequence:    m.Sequence,
+		PublishedAt: retrieved.Structural(m.PublishedAt.UTC().Format(time.RFC3339), codeBytes),
+	}
+}
+
+// projectShort builds the short row for r: the first candidate, or on a pointer hit the first pointer, and the
+// counts of everything else. Its caps are fixed, so it needs no fitting. Its meaning leaves the full-only members nil.
+func projectShort(r runatal.Result) result {
+	row := result{
+		NormalizedTerm:      retrieved.Inline(r.NormalizedTerm, termBytes),
+		Missing:             r.Missing,
+		MatchedForm:         retrieved.Inline(r.MatchedForm, termBytes),
+		Ambiguous:           r.Ambiguous,
+		Candidates:          []meaning{},
+		Alternatives:        []meaning{},
+		AlternativesOmitted: len(r.Alternatives),
+		Snapshot:            projectSnapshot(r.Snapshot),
+	}
+	if len(r.Candidates) > 0 {
+		c := r.Candidates[0]
+		m := meaning{
+			ConceptID:  retrieved.Opaque(c.ConceptID, idBytes),
+			Text:       retrieved.Inline(c.Text, rowTextBytes),
+			Definition: retrieved.Block(c.Definition, shortNoteBytes),
+			Confidence: confidence{
+				Level:      retrieved.Structural(string(c.Confidence.Level), codeBytes),
+				Basis:      retrieved.Structural(string(c.Confidence.Basis), codeBytes),
+				RuleMargin: c.Confidence.RuleMargin,
+			},
+		}
+		m.Sources, m.SourcesOmitted = projectShortSources(c.Sources)
+		row.Candidates = append(row.Candidates, m)
+	}
+	row.CandidatesOmitted = len(r.Candidates) - len(row.Candidates)
+	if len(r.StandardPointers) > 0 {
+		sp := r.StandardPointers[0]
+		p := pointer{Standard: standard{
+			Scheme:        retrieved.Structural(sp.Standard.Scheme, codeBytes),
+			Name:          retrieved.Inline(sp.Standard.Name, rowTextBytes),
+			Documentation: retrieved.Opaque(sp.Standard.Documentation, uriBytes),
+		}}
+		p.Sources, p.SourcesOmitted = projectShortSources(sp.Sources)
+		row.StandardPointers = []pointer{p}
+		row.PointersOmitted = len(r.StandardPointers) - 1
+	}
+	return row
+}
+
+// projectShortSources projects the first source, with its ID, title and link, and counts the rest.
+func projectShortSources(ss []runatal.Source) ([]source, int) {
+	out := []source{}
+	if len(ss) > 0 {
+		out = append(out, source{
+			ID:    retrieved.Opaque(ss[0].ID, idBytes),
+			Title: retrieved.Inline(ss[0].Title, rowTextBytes),
+			URI:   retrieved.Opaque(ss[0].URI, uriBytes),
+		})
+	}
+	return out, len(ss) - len(out)
+}
+
+// project builds the full row for r. Strings go through retrieved: Inline for terms, labels and titles, Block for
 // definitions and scope notes, Opaque for IDs and links that must not be rewritten (empty when they cannot be shown
 // exactly), Structural for enumerated values. Lists keep their order and stop at their cap or at the first item
-// that would take the payload past payloadBytes; the counters say how many were left out.
+// that would take the payload past payloadBytes, wrapper included; the counters say how many were left out.
 func project(r runatal.Result) (result, error) {
 	out := result{
 		NormalizedTerm: retrieved.Inline(r.NormalizedTerm, termBytes),
@@ -173,16 +248,18 @@ func project(r runatal.Result) (result, error) {
 		Ambiguous:      r.Ambiguous,
 		Candidates:     []meaning{},
 		Alternatives:   []meaning{},
-		Snapshot: snapshot{
-			Edition:     retrieved.Structural(string(r.Snapshot.Edition), codeBytes),
-			Sequence:    r.Snapshot.Sequence,
-			PublishedAt: r.Snapshot.PublishedAt.UTC().Format(time.RFC3339),
-		},
+		Snapshot:       projectSnapshot(r.Snapshot),
+		// The counters count what fitting leaves out and only fall from here, so their input lengths bound their
+		// final encodings: measuring with them reserves their bytes before any list is fitted.
+		CandidatesOmitted:   len(r.Candidates),
+		AlternativesOmitted: len(r.Alternatives),
+		PointersOmitted:     len(r.StandardPointers),
 	}
 	used, err := encodedSize(out)
 	if err != nil {
 		return result{}, err
 	}
+	used += wrapperBytes
 	if out.Candidates, used, err = fit(r.Candidates, maxCandidates, used, projectCandidate); err != nil {
 		return result{}, err
 	}
@@ -265,7 +342,7 @@ func project1(c runatal.Candidate, candidate bool) meaning {
 	m := meaning{
 		ConceptID:      retrieved.Opaque(c.ConceptID, idBytes),
 		Text:           retrieved.Inline(c.Text, termBytes),
-		PreferredLabel: retrieved.Inline(c.PreferredLabel, termBytes),
+		PreferredLabel: new(retrieved.Inline(c.PreferredLabel, termBytes)),
 		StandardName:   retrieved.Inline(c.StandardName, termBytes),
 		Definition:     retrieved.Block(c.Definition, definitionBytes),
 		Scope:          retrieved.Block(c.Scope, scopeBytes),
@@ -274,10 +351,10 @@ func project1(c runatal.Candidate, candidate bool) meaning {
 			Basis:      retrieved.Structural(string(c.Confidence.Basis), codeBytes),
 			RuleMargin: c.Confidence.RuleMargin,
 		},
-		RuleScore:  c.RuleScore,
-		Observed:   c.Observed,
-		Editorial:  c.Editorial,
-		RankMillis: c.RankMillis,
+		RuleScore:  &c.RuleScore,
+		Observed:   &c.Observed,
+		Editorial:  &c.Editorial,
+		RankMillis: &c.RankMillis,
 		Reasons:    make([]reason, 0, min(len(c.Reasons), maxReasons)),
 	}
 	if c.Standard != nil {

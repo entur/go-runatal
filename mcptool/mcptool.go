@@ -13,9 +13,11 @@
 //		return err
 //	}
 //
-// The package declares one read-only tool, [ToolName]. Its result is a projection of [runatal.Result]: every string
-// from the snapshot is normalised and bounded with go-mcpkit's retrieved package, lists are capped and report what
-// they left out, and the whole envelope stays within 48 KiB. A failure is a fixed literal that never renders an
+// The package declares one read-only tool, [ToolName]. It looks up 1 to 10 terms per call and answers with one row
+// per term, in input order, each a projection of [runatal.Result]: by default a short row (the flags, the best
+// candidate or the first standard pointer, and counts of what was left out), and with full set for a single term the
+// full record. Every string from the snapshot is normalised and bounded with go-mcpkit's retrieved package, lists are
+// capped and report what they left out, and the whole envelope stays within 48 KiB. A failure is a fixed literal that never renders an
 // error, a query or snapshot text.
 //
 // The same code serves both editions: the view chooses the wording, and a result from the other edition fails the
@@ -80,11 +82,14 @@ type Lookuper interface {
 
 // Options configures Package. The zero value is valid.
 type Options struct {
-	// OnMiss receives the record of every lookup where neither the dictionary nor the standard pointer lookup
-	// found a match, built with runatal.NewMiss (doc/contract.adoc, "Missing words"). The host writes it as one
-	// runatal_miss log event and may add its own service name and, on a partner host, the partner organisation,
-	// which it can take from ctx. The record never holds the phrase. OnMiss runs synchronously on the call's goroutine before the result is returned, so it must
-	// not block; a panic fails the call with the fallback text. Nil drops misses.
+	// OnMiss receives the record of every looked-up term where neither the dictionary nor the standard pointer lookup
+	// found a match, built with runatal.NewMiss (doc/contract.adoc, "Missing words"). A call with several terms
+	// hands over one record per missed term, repeats included, in input order, and only after every term has been
+	// answered; a call that fails before dispatch hands over none. The host writes each as one runatal_miss log event and may add
+	// its own service name and, on a partner host, the partner organisation, which it can take from ctx. The record
+	// never holds the phrase. OnMiss runs synchronously on the call's goroutine before the result is returned, so it
+	// must not block; a panic fails the call with the fallback text, and callbacks that ran before it stay run. Nil
+	// drops misses.
 	OnMiss func(ctx context.Context, m runatal.Miss)
 	// SaveSuggestion, when set, adds the write tool add_word_suggestion, and the store must then implement
 	// SuggestionPreparer. It runs only after the client approved the exact review text. It receives every approved
@@ -126,6 +131,10 @@ var ErrSuggestionNotSaved = errors.New("mcptool: suggestion not saved")
 // errWrongEdition reports a result from another edition than the view's: the host wired a store for the other
 // view. The call fails with the fallback text and nothing from the result is shown.
 var errWrongEdition = errors.New("mcptool: the store answered from another edition than the view")
+
+// errOutputTooLarge reports a payload past its budget. The caps make it unreachable; the call fails with the
+// fallback text rather than return it.
+var errOutputTooLarge = errors.New("mcptool: the payload is past its budget")
 
 // Package returns the tool package for one view: [runatal.InternalView] for the internal host, [runatal.PartnerView]
 // for the partner host, with a store built for the same view. It returns an error wrapping [runatal.ErrInvalidView]
@@ -172,7 +181,7 @@ func Package(store Lookuper, view runatal.View, opts Options) (mcpkit.Package, e
 
 // readTool declares suggest_word_meaning.
 func readTool(t *tool, w wording) mcpkit.Tool {
-	return mcpkit.Read(mcpkit.ReadTool[input, result]{
+	return mcpkit.Read(mcpkit.ReadTool[input, answer]{
 		Tool: &mcp.Tool{
 			Name:        ToolName,
 			Title:       title,
@@ -232,29 +241,58 @@ type tool struct {
 	onMiss  func(context.Context, runatal.Miss)
 }
 
+// maxTerms is the most terms one call may look up.
+const maxTerms = 10
+
 // input is the tool's arguments. The kit infers the input schema from it and refuses unknown properties; the
-// engine enforces the limits and that every ID is known.
+// handler checks the number of terms and the engine enforces the other limits and that every ID is known.
 type input struct {
-	Term      string   `json:"term" jsonschema:"The word or abbreviation to look up, as written: at most 128 characters and 16 words."`
-	Phrase    string   `json:"phrase,omitempty" jsonschema:"Optional. The sentence the term appeared in, at most 2,048 characters. It is used for ranking only and is never recorded."`
-	Sender    string   `json:"sender,omitempty" jsonschema:"Optional. Perspective ID of whoever wrote the term. Empty gives neutral scoring."`
+	Terms     []string `json:"terms" jsonschema:"The whole terms to look up, as written: 1 to 10 entries, each a word, abbreviation or phrase of at most 128 characters and 16 words."`
+	Phrase    string   `json:"phrase,omitempty" jsonschema:"Optional. The sentence the terms appeared in, at most 2,048 characters. It is used for ranking every term only and is never recorded."`
+	Sender    string   `json:"sender,omitempty" jsonschema:"Optional. Perspective ID of whoever wrote the terms. Empty gives neutral scoring."`
 	Recipient string   `json:"recipient,omitempty" jsonschema:"Optional. Perspective ID of whoever the answer is for. Empty means the sender's."`
 	Contexts  []string `json:"contexts,omitempty" jsonschema:"Optional. At most 8 context IDs, such as a transport mode or a data format."`
+	Full      bool     `json:"full,omitempty" jsonschema:"Optional, only with one term. True returns the full record of the term instead of the short answer."`
 }
 
-func (t *tool) lookup(ctx context.Context, _ *mcp.CallToolRequest, in input) (result, error) {
-	q := runatal.Query{Term: in.Term, Phrase: in.Phrase, Sender: in.Sender, Recipient: in.Recipient, Contexts: in.Contexts}
-	res, err := t.store.Lookup(q)
-	if err != nil {
-		return result{}, err
+// lookup answers every term in input order. Any failure withholds all rows, and OnMiss runs only after every
+// lookup, edition check and projection has succeeded.
+func (t *tool) lookup(ctx context.Context, _ *mcp.CallToolRequest, in input) (answer, error) {
+	if n := len(in.Terms); n < 1 || n > maxTerms || in.Full && n != 1 {
+		return answer{}, runatal.ErrInvalidInput
 	}
-	if res.Snapshot.Edition != t.edition {
-		return result{}, errWrongEdition
-	}
-	if t.onMiss != nil {
-		if m, ok := runatal.NewMiss(q, res, time.Now()); ok {
-			t.onMiss(ctx, m)
+	rows := make([]result, 0, len(in.Terms))
+	var misses []runatal.Miss
+	for _, term := range in.Terms {
+		q := runatal.Query{Term: term, Phrase: in.Phrase, Sender: in.Sender, Recipient: in.Recipient, Contexts: in.Contexts}
+		res, err := t.store.Lookup(q)
+		if err != nil {
+			return answer{}, err
 		}
+		if res.Snapshot.Edition != t.edition {
+			return answer{}, errWrongEdition
+		}
+		if t.onMiss != nil {
+			if m, ok := runatal.NewMiss(q, res, time.Now()); ok {
+				misses = append(misses, m)
+			}
+		}
+		if !in.Full {
+			rows = append(rows, projectShort(res))
+			continue
+		}
+		row, err := project(res)
+		if err != nil {
+			return answer{}, err
+		}
+		rows = append(rows, row)
 	}
-	return project(res)
+	out := answer{Results: rows}
+	if n, err := encodedSize(out); err != nil || n > payloadBytes {
+		return answer{}, errors.Join(errOutputTooLarge, err)
+	}
+	for _, m := range misses {
+		t.onMiss(ctx, m)
+	}
+	return out, nil
 }
