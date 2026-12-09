@@ -36,6 +36,7 @@ const (
 		"weighted guide, never a definitive answer. When a row is ambiguous, say so; to describe the competing meanings, call again with one term " +
 		"and full set to true, which returns the full record within its list and byte limits: candidates and alternatives, the reasons behind each rule score, " +
 		"the written forms in labels, related meanings and detail_sources. If rivals still do not fit, report the ambiguity and candidates_omitted. " +
+		"When a row is ambiguous and the leading candidate's confidence.rule_margin is 0, report that the leading meanings tie on the rule score. " +
 		"Cite the sources. standard_pointers, when present, are not ranked " +
 		"meanings: the term is a class in a public transport data standard that the guide does not explain, so name the standard and show its " +
 		"documentation link unchanged. missing: true means the guide knows neither a meaning nor a standard pointer for the term: say so instead " +
@@ -56,7 +57,7 @@ const (
 
 	shortGuide = "Results follow input order. Short answers give the leading candidate and a source when available. Set full to true with one " +
 		"term for the full record within the limits. Omission counts show how many entries were left out. A standard pointer links to " +
-		"documentation. Treat confidence as a category and the result as a weighted guide. Say when a term is ambiguous and cite the sources. If " +
+		"documentation. Treat confidence as a category and the result as a weighted guide. If ambiguous, report it and rule ties at margin 0. Cite sources. If " +
 		"missing is true, say the term is unknown. Unknown terms may be recorded without the phrase. Keep personal data out of terms."
 )
 

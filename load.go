@@ -192,8 +192,10 @@ func (b *builder) header(w *wirePayload, m *Manifest) error {
 	if err := checkVersion(w.SchemaMajor, w.SchemaMinor, *w.RequiredCapabilities); err != nil {
 		return err
 	}
+	if w.RulesVersion != rulesV1 && w.RulesVersion != rulesV2 {
+		return fmt.Errorf("%w: payload rulesVersion is not %q or %q", ErrUnsupportedVersion, rulesV1, rulesV2)
+	}
 	for _, p := range []struct{ field, got, want string }{
-		{"rulesVersion", w.RulesVersion, rulesProfile},
 		{"normalizationVersion", w.NormalizationVersion, normalizationProfile},
 		{"weightPolicyVersion", w.WeightPolicyVersion, weightPolicyProfile},
 	} {

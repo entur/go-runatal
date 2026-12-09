@@ -352,7 +352,7 @@ func TestCorruptNextSnapshotKeepsLastGood(t *testing.T) {
 		}, CategoryUnsupportedVersion, runatal.ErrUnsupportedVersion},
 		{"unknown rules profile", func(t *testing.T, at time.Time) snap {
 			p := payload(2, at, "rute")
-			p["rulesVersion"] = "prototype-v2"
+			p["rulesVersion"] = "prototype-v3"
 			return snapOf(t, p)
 		}, CategoryUnsupportedVersion, runatal.ErrUnsupportedVersion},
 		{"partner edition", func(t *testing.T, at time.Time) snap {

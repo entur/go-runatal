@@ -1,6 +1,6 @@
 package runatal
 
-// Rendering of the prototype-v1 rules profile (doc/contract.adoc, "Engine and scoring").
+// Rendering, the same under both rules profiles (doc/contract.adoc, "Engine and scoring").
 
 // official returns the recipient- and context-specific preferred form of c and the sources of the label it came
 // from: the curated "preferred" Bokmål (or language-less, or hidden) label for the recipient and contexts, with

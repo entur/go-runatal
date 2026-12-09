@@ -24,8 +24,8 @@ partner edition. In this document an *internal host* is a server that serves the
 *partner host* one that serves the partner view to partners, and a *publisher* writes snapshots.
 
 This document is normative. It defines the schema 1.2 wire format (schemas 1.0 and 1.1 remain supported wire
-versions), the `prototype-v1` rules profile, the `nfc-casefold-v1` normalisation profile and the `tiebreak-v1` weight
-policy, and what the three packages do. "A publisher must" and "a host must" state what a publisher or host has to do to
+versions), the `prototype-v1` and `prototype-v2` rules profiles, the `nfc-casefold-v1` normalisation profile and the
+`tiebreak-v1` weight policy, and what the three packages do. "A publisher must" and "a host must" state what a publisher or host has to do to
 interoperate; everything else states what the library does. Code comments cite sections by title
 (`doc/contract.adoc, "Refresh"`) or appendix number (`doc/contract.adoc, Appendix A.2`). A change to the contract
 changes this document in the same change as the code.
@@ -62,9 +62,21 @@ reads the environment, logs or keeps mutable package state.
    1.0 payload `documentation` is an unknown member, and in a 1.0 or 1.1 payload `abbreviationOf` is (A.1). Payloads of
    all three minors load.
 ** A minor version adds only optional members that change no permission or scoring semantics. Readers ignore unknown
-   members (A.1). A change that old readers must enforce needs a new major or a required capability.
+   members (A.1).
 ** The schema major is part of every key, so streams of two majors can be published side by side while consumers
    migrate.
+** *Rules profiles.* A.3 defines the accepted profile values. Profile selection applies independently of schema
+   evolution. A change introduced through an optional schema member that older readers must enforce requires a
+   new major or a required capability.
+** *Rollout of `prototype-v2`.* A reader before this one accepts only `prototype-v1` and refuses a `prototype-v2`
+   payload with `ErrUnsupportedVersion`: a refresh store with a snapshot keeps serving it and reports
+   `unsupported-version`, and a store without one stays unavailable. So:
+... Every host of the edition first runs a reader that accepts both profiles while the publisher still serves
+    `prototype-v1`, and is verified to load its current snapshot and a `prototype-v2` payload.
+... Then the publisher publishes the `prototype-v2` payload under a higher sequence and verifies that the hosts install
+    it.
+... To roll back, republish `prototype-v1` content under a higher sequence and verify that the affected hosts have
+    installed it before reverting their readers.
 
 `DecodeManifest` and `Load` return errors that wrap one of these sentinels; match them with `errors.Is`:
 
@@ -94,12 +106,28 @@ snapshot's identity: `edition`, `schemaMajor`, `schemaMinor`, `sequence`, `publi
 `rulesVersion`, `normalizationVersion`, `weightPolicyVersion` and the counts `concepts`, `lookupEntries` and `sources`.
 
 `Lookup(Query{Term, Phrase, Sender, Recipient, Contexts})` validates the query ("Text handling") and answers it from
-the engine's snapshot. A missing recipient falls back to the sender. A missing sender gives neutral scoring.
+the engine's snapshot. A missing recipient falls back to the sender. A missing sender contributes no `sender` points.
+Under `prototype-v2`, a perspective-scoped `preferred` entry then scores as `admitted`.
 
 === Matching
 
-The term is expanded into whole-term lemma forms in order ("Text handling"). The first form that has lookup entries
+The snapshot's `rulesVersion` sets the order of the dictionary probes. The first dictionary key with lookup entries
 (A.5) is the `matchedForm`, and its entries are the hits.
+
+* `prototype-v1`: the term is expanded into whole-term lemma forms in order ("Lemma forms").
+* `prototype-v2`: validate the query and first probe the dictionary with `normalizedTerm`. On a miss, test the original
+  `Query.Term` before NFC and case folding. A term is all capitals when it contains at least one Unicode letter (`L`)
+  and every letter is in category `Lu`. Ignore nonletters, including digits, marks, spaces and punctuation. Titlecase
+  and uncased letters fail the test. For an all-capitals term the sole fallback dictionary form is the normalised
+  tokens joined by one U+0020. Otherwise try the existing ordered, bounded whole-term lemma forms. Skip a repeat of
+  `normalizedTerm`. The first dictionary key with entries is `matchedForm` and supplies all the hits. If all
+  dictionary probes miss, try the existing standard-pointer lookup on `normalizedTerm`, then return a miss if there is
+  no pointer. The capitals gate applies only to dictionary lookup. Phrase cues and rendering's same-word comparison
+  use their existing lemma rules.
++
+The whole key comes first, so an exact punctuated entry (`dag-rute`) wins over the tokenised form (`dag rute`), and an
+all-capitals query can match the whole key, the joined normalised tokens or an exact standard pointer without suffix
+stripping: with only `PS` indexed, `PSA` is a miss, where `prototype-v1` strips `a` and matches `ps`.
 
 *Standard pointers.* Only when no form has entries, the engine compares the term's normalised whole form
 (`normalizedTerm`) with the normalised `name` of every *eligible* standard bundle: one with a `name` and a
@@ -108,15 +136,16 @@ equality: no lemma forms, no `english`, and the phrase, perspectives and context
 contributes no dictionary entries or vocabulary. A hit gives `standardPointers`, one per eligible bundle with that
 name, ordered by `scheme` and then `iri` in byte order. `matchedForm` is then `normalizedTerm`, `ambiguous` is false,
 and `candidates` and `alternatives` are empty. Strongly anchored bundles are excluded from pointer results, including
-when dictionary tokenisation yields no hit (a punctuated name such as `Frame-Link` is tokenised by the dictionary
-lookup).
+when dictionary tokenisation yields no hit (under `prototype-v1` a punctuated name such as `Frame-Link` is tokenised by
+the dictionary lookup).
 
 *Miss.* When neither the dictionary lookup nor the pointer lookup finds anything, the result has `missing: true`, an
 empty `matchedForm`, empty `candidates` and `alternatives`, no `standardPointers` and `ambiguous: false`.
 
-=== Rule score (`prototype-v1`)
+=== Rule score
 
-Each hit gets an integer rule score, the sum of these contributions, each recorded as a reason:
+Each hit gets an integer rule score, the sum of these contributions, each recorded as a reason. The table gives the
+`prototype-v1` rules; `prototype-v2` replaces the `status` and `sender` rows (below).
 
 [cols="1,1,4"]
 |===
@@ -133,6 +162,24 @@ when the query has a sender that is not in that list. `value` is the status scor
 |===
 
 Reasons appear in the order of the table.
+
+*`prototype-v2`.* The `context-match`, `context-mismatch`, `example-cue` and `same-domain` rows are unchanged.
+
+[cols="1,1,4"]
+|===
+| Reason `code` | Points | Rule
+
+| `status` | 3, 2 or 1 | Score `pref` and effective `preferred` at 3, `admitted`, `standard` and `hidden` at 2, and
+`deprecated` at 1. Score a stored `preferred` with a nonempty perspective list as `admitted` unless the query names a
+sender in that list. The status reason reports the effective status and the label row reports the stored status.
+| `sender` | +2 | Award `sender` +2 once when the query names a sender and either the entry is `pref` or the sender is
+in the entry's existing perspective list. The reason value is the sender ID. An absent sender adds zero points,
+including when a recipient is named. The `pref` bonus is a scoring default. Label rows still report their stored
+perspectives, and derived entries use the `standardVocabulary` list.
+|===
+
+Apply the other score contributions as before. To recommend a form for the selected meaning, use its
+`preferredLabel` (`preferred_label` in a full tool row). The short row uses the existing rendered `text`.
 
 *Phrase tokens* are the tokens of the normalised phrase, or of the term when the phrase is empty. A token is
 *number-shaped* when it contains a Unicode decimal digit (category Nd).
@@ -156,6 +203,9 @@ candidate have the cue.
   concept's referent is the standard of its first `exact` anchor, or the concept itself when it has none. Of the
   concepts that share a referent, only the first is kept.
 . *Ambiguity.* With more than one referent, `ambiguous` is true when the top two rule scores differ by less than 2.
+  When two or more surviving referents tie for the highest rule score, `ambiguous` is true and the leading candidate's
+  `ruleMargin` is 0. A one-point lead is also ambiguous. Equal scores among alternatives do not make a result
+  ambiguous: scores 5, 2 and 2 give `ambiguous: false`.
 . *Shortlist.* `candidates` hold the top referent alone when the result is not ambiguous, otherwise every referent
   whose rule score is less than 2 below the top. `alternatives` hold all other referents.
 . *Confidence.* Each candidate has a categorical `confidence` with a `level`, a `basis` and a `ruleMargin`: its rule
@@ -167,10 +217,14 @@ candidate have the cue.
 
 | `alternative` | `low` | The meaning is in `alternatives`.
 | `ambiguous` | `low` | A candidate of an ambiguous result.
-| `sole-referent` | `medium` | The only referent.
+| `sole-referent` | `medium` or `low` | The only referent (below).
 | `margin-with-cue` | `high` | A clear leader whose reasons include `example-cue` or `context-match`.
 | `margin-without-cue` | `medium` | A clear leader without such a reason.
 |===
++
+After best-entry selection and referent collapse, a sole referent has `basis: sole-referent` and `ruleMargin: 0`. In
+`prototype-v1` its level is `medium`. In `prototype-v2` its level is `low` if the surviving entry's scoring reasons
+include `context-mismatch`, regardless of the total score, and `medium` otherwise.
 +
 Confidence is a heuristic, not a probability.
 . *Weights* (`tiebreak-v1`). Each meaning carries the `observed` and `editorial` weights of its best entry (A.3,
@@ -180,9 +234,11 @@ Confidence is a heuristic, not a probability.
 rankMillis = 1000 × ruleScore + ⌊240 × observed / 1000⌋ + ⌊250 × editorial / 1000⌋
 ----
 +
-`candidates` and `alternatives` are each ordered by `rankMillis`, descending, then concept ID. Weights add at most
-490, so they only order meanings of equal rule score. They never change ambiguity, the shortlist, confidence or the
-order of different rule scores.
+`candidates` and `alternatives` are each ordered by `rankMillis`, descending, then concept ID, ascending in byte order.
+Weights add at most 490, so they only order meanings of equal rule score. They never change ambiguity, the shortlist,
+confidence or the order of different rule scores.
+. *Ties.* Equal `rankMillis` leaves concept ID as a display convention. Equal rule scores are a tie in the evidence:
+  weights, and then concept ID, order the tied meanings for display only.
 
 === Rendering
 
@@ -249,13 +305,14 @@ when one contributed to scoring. Otherwise use the first example. A hidden entry
 | `form` | The entry's stored form.
 | `language` | The label's language; `en` for a derived English name; omitted when absent.
 | `status` | The entry's stored status (A.5): `pref`, `preferred`, `admitted`, `deprecated`, `hidden` or `standard`,
-never the status a sender downgraded for scoring.
+never the effective status scored (a scoped `preferred` scored as `admitted`).
 | `type` | `standard-name` for a derived name, `translation` for a derived English name and `abbreviation` for a label
 with `abbreviationOf` (A.3); omitted otherwise. Schema 1 does not say whether another curated label is a synonym or a
 translation, and the engine does not guess.
 | `abbreviationOf` | The written-out form of an abbreviation; omitted when unset.
 | `perspectives`, `contexts` | The IDs of the label's perspectives and contexts in the order of `perspectives[]` and
-`contexts[]`; for a derived entry the `standardVocabulary` perspectives and no contexts. Omitted when empty.
+`contexts[]`; for a derived entry the `standardVocabulary` perspectives and no contexts. Omitted when empty. The
+`prototype-v2` sender bonus of a `pref` entry adds no perspective.
 | `example` | One example text, as above; omitted when the entry has none.
 |===
 
@@ -348,6 +405,10 @@ Four conformance vectors. U+0301 COMBINING ACUTE ACCENT is a non-starter of comb
 * The *whole-term lemma forms* of a text combine, token by token from the left, each token's lemma candidates (or the
   token itself when it has none) with the forms so far, joined by one space. At most 16 forms are kept after each
   token, in order; the full product is never built.
+* *Capitals* (`prototype-v2`, dictionary lookup only). A term that is all capitals ("Matching") gets no lemma forms:
+  its sole fallback dictionary form is its normalised tokens joined by one space. The exact probe of `normalizedTerm`
+  comes before the lemma forms and takes none of their 16 places. Phrase cues and rendering's same-word comparison use
+  the lemma forms above under both profiles.
 
 *Stopwords* (example cue only): `jeg`, `du`, `vi`, `de`, `har`, `det`, `den`, `er`, `var`, `til`, `for`, `med`, `som`,
 `ikke`, `kan`, `skal`, `min`, `mitt`, `mine`, `the`, `and`, `fra`, `hva`, `når`, `hvor`, `hvilken`, `hvilket`.
@@ -1278,7 +1339,8 @@ In both views:
   guide, never a definitive answer; to say when a row is ambiguous and to call again with one term and `full: true` to
   describe the competing meanings, which also gives the reasons behind each rule score, the written forms in `labels`,
   the related meanings and the `detail_sources`, within the full row's list and byte limits; to report the ambiguity
-  and `candidates_omitted` when the rivals still do not fit; to cite the sources; that `standard_pointers` are not ranked meanings
+  and `candidates_omitted` when the rivals still do not fit; that when a row is ambiguous and the leading candidate's
+  `confidence.rule_margin` is 0, the leading meanings tie on the rule score, to be reported; to cite the sources; that `standard_pointers` are not ranked meanings
   but classes of a data standard that the guide does not explain, whose documentation link is to be shown unchanged;
   that `missing: true` means neither a meaning nor a standard pointer was found; and that unknown terms are recorded
   without the phrase, so personal data must never be put in `terms`.
@@ -1286,9 +1348,11 @@ In both views:
   place of the long explanation, then the view's optional-ID guidance, then: "Results follow input order. Short answers
   give the leading candidate and a source when available. Set full to true with one term for the full record within the
   limits. Omission counts show how many entries were left out. A standard pointer links to documentation. Treat
-  confidence as a category and the result as a weighted guide. Say when a term is ambiguous and cite the sources. If
-  missing is true, say the term is unknown. Unknown terms may be recorded without the phrase. Keep personal data out of
-  terms." It is 1,008 code points for the internal view and 889 for the partner view.
+  confidence as a category and the result as a weighted guide. If ambiguous, report it and rule ties at margin 0. Cite
+  sources. If missing is true, say the term is unknown. Unknown terms may be recorded without the phrase. Keep personal
+  data out of terms." It is 1,022 code points for the internal view and 903 for the partner view.
+* The short row carries the margin; the full row carries `rank_millis`, which tells a weight lead from a tie that only
+  concept ID orders.
 * Each tool has a short description for Microsoft 365 endpoints of at most 1,024 code points that names only that tool.
 * No client-visible text (title, description, failure text or schema description) names Runatal or any team, channel
   or product. A team and channel come only from `Options.Contact`. A host that wants to name its own
@@ -1401,11 +1465,10 @@ publishers cannot drift apart:
 
 The payload header repeats `schemaMajor`, `schemaMinor`, `requiredCapabilities`, `edition`, `sequence` and
 `publishedAt` from the manifest, and they must be equal; `publishedAt` is compared as an instant. It also names
-three profiles, which must be exactly these values (anything else is unsupported):
-
-* `rulesVersion: "prototype-v1"`;
-* `normalizationVersion: "nfc-casefold-v1"`;
-* `weightPolicyVersion: "tiebreak-v1"`.
+three profiles. For every supported schema minor, `rulesVersion` must be `prototype-v1` or `prototype-v2`,
+`normalizationVersion` must be `nfc-casefold-v1`, and `weightPolicyVersion` must be `tiebreak-v1`. `Load` rejects any
+other profile value with `ErrUnsupportedVersion`. The engine selects its matching, scoring and confidence from the
+payload's `rulesVersion` and reports it in `Metadata.RulesVersion` ("Snapshot contract", "Evolution").
 
 All collections below are optional (absent, null or `[]` is empty); a payload with only the header is a valid empty
 snapshot. Collection order matters only where this section says so. Ties between concepts are broken by concept ID,
@@ -1556,7 +1619,8 @@ Broad, narrow and related anchors create no entries.
   trimmed. Both NFC stages are `golang.org/x/text/unicode/norm.NFC` at the x/text version `go.mod` requires, with that
   version's Unicode data; its output can contain U+034F COMBINING GRAPHEME JOINER, and the conformance vectors under
   "Stream-safe NFC" in "Normalisation" are part of the contract. Limits on the normalised form count the joiners.
-* Lookup tries the whole-term lemma forms in order and uses the first form that has entries.
+* Lookup selects the first dictionary key with entries in the order defined in Matching for the snapshot's
+  `rulesVersion`.
 * Within a concept, the first entry with the best rule score wins.
 
 === A.6 Limits

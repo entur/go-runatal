@@ -44,7 +44,7 @@ type wireSource struct {
 }
 
 // wirePerspective is a sender or recipient perspective. AddressWith is "preferredTerm" or "standardTerm".
-// StandardVocabulary marks the perspectives that say the names derived from strong anchors (prototype-v1: the
+// StandardVocabulary marks the perspectives that say the names derived from strong anchors (both rules profiles: the
 // derived standard and English names count as used by these perspectives). The optional description and its own
 // sourceIDs are validated but not used by lookups.
 type wirePerspective struct {

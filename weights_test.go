@@ -2,6 +2,7 @@ package runatal
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 )
@@ -209,6 +210,269 @@ func TestConfidence(t *testing.T) {
 			if a.Confidence.Level != ConfidenceLow || a.Confidence.Basis != BasisAlternative || a.Confidence.RuleMargin >= 0 {
 				t.Errorf("%q: alternative %s confidence %+v", tc.q.Term, a.ConceptID, a.Confidence)
 			}
+		}
+	}
+}
+
+// scoreOf returns the rule score and the status reason of concept id among the result's meanings.
+func scoreOf(t *testing.T, res Result, id string) (int, string) {
+	t.Helper()
+	for _, c := range slices.Concat(res.Candidates, res.Alternatives) {
+		if c.ConceptID == id {
+			return c.RuleScore, c.Reasons[0].Value
+		}
+	}
+	t.Fatalf("%s not in the result", id)
+	return 0, ""
+}
+
+// billettPayload: «billett» is the ticket's own preferred label, and an admitted label that passengers use for the
+// ticket check, the ticket machine and the ticket receipt.
+func billettPayload(rules string) obj {
+	p := withRules(testPayload(), rules)
+	p["standards"] = arr{}
+	tagged := func(id string) obj { return labelOf(id, "billett", obj{"perspectives": arr{"passenger"}}) }
+	p["concepts"] = arr{
+		conceptWith("ticket", "billett"),
+		conceptWith("ticket-check", "billettkontroll", tagged("tc-billett")),
+		conceptWith("ticket-machine", "billettautomat", tagged("tm-billett")),
+		conceptWith("ticket-receipt", "kvittering", tagged("tr-billett")),
+	}
+	return p
+}
+
+// TestSenderPoints: under prototype-v2 a pref entry gets the sender points whenever the query names a sender; other
+// entries, as under prototype-v1, when the sender is in their perspectives.
+func TestSenderPoints(t *testing.T) {
+	// Passenger: v1 ticket 3, the tagged three 2 + 2 = 4; v2 ticket 3 + 2 = 5. All within one point of the top.
+	for rules, want := range map[string]struct {
+		order  []string
+		margin int
+	}{
+		"prototype-v1": {[]string{"ticket-check", "ticket-machine", "ticket-receipt", "ticket"}, 0},
+		"prototype-v2": {[]string{"ticket", "ticket-check", "ticket-machine", "ticket-receipt"}, 1},
+	} {
+		e := mustLoad(t, billettPayload(rules))
+		res, err := e.Lookup(Query{Term: "billett", Sender: "passenger"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lead := res.Candidates[0]
+		if !res.Ambiguous || !slices.Equal(ids(res.Candidates), want.order) || len(res.Alternatives) != 0 ||
+			lead.Confidence != (Confidence{ConfidenceLow, BasisAmbiguous, want.margin}) {
+			t.Errorf("%s: ambiguous %v, candidates %v, alternatives %v, lead confidence %+v", rules, res.Ambiguous,
+				ids(res.Candidates), ids(res.Alternatives), lead.Confidence)
+		}
+		for _, id := range want.order[1:3] {
+			if score, _ := scoreOf(t, res, id); score != 4 {
+				t.Errorf("%s: %s scores %d, want 4", rules, id, score)
+			}
+		}
+		// The matched label row keeps the stored status and perspectives: pref, none.
+		for _, c := range res.Candidates {
+			if c.ConceptID == "ticket" && (c.Labels[0].Status != "pref" || c.Labels[0].Perspectives != nil) {
+				t.Errorf("%s: ticket label row %+v", rules, c.Labels[0])
+			}
+		}
+		// The bonus needs a named sender: none, or only a recipient, leaves the ticket at 3 and the tagged ones at 2.
+		for _, q := range []Query{{Term: "billett"}, {Term: "billett", Recipient: "passenger"}} {
+			res, err := e.Lookup(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for id, want := range map[string]int{"ticket": 3, "ticket-check": 2} {
+				if score, _ := scoreOf(t, res, id); score != want {
+					t.Errorf("%s %+v: %s scores %d, want %d", rules, q, id, score, want)
+				}
+			}
+		}
+		// A sender outside the perspectives: the ticket gets the bonus only under v2; the tagged ones score 2.
+		res, err = e.Lookup(Query{Term: "billett", Sender: "developer"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantTicket := map[string]int{"prototype-v1": 3, "prototype-v2": 5}[rules]
+		if score, _ := scoreOf(t, res, "ticket"); score != wantTicket {
+			t.Errorf("%s developer: ticket scores %d, want %d", rules, score, wantTicket)
+		}
+		if score, _ := scoreOf(t, res, "ticket-check"); score != 2 {
+			t.Errorf("%s developer: ticket-check scores %d, want 2", rules, score)
+		}
+	}
+	// A derived standard entry follows standardVocabulary under both: quay's derived «Quay» is standard 2, plus 2 for
+	// the developer (standardVocabulary) and nothing for the passenger.
+	for _, rules := range []string{"prototype-v1", "prototype-v2"} {
+		e := mustLoad(t, withRules(testPayload(), rules))
+		for sender, want := range map[string]int{"developer": 4, "passenger": 2} {
+			res, err := e.Lookup(Query{Term: "Quay", Sender: sender})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if score, status := scoreOf(t, res, "quay"); score != want || status != "standard" {
+				t.Errorf("%s %s: quay scores %d (%s), want %d", rules, sender, score, status, want)
+			}
+		}
+	}
+}
+
+// TestStatusPoints: the base score of each effective status, a deprecated entry behind two admitted ones, and a
+// perspective-scoped preferred label.
+func TestStatusPoints(t *testing.T) {
+	statuses := func(rules string) obj {
+		p := withRules(testPayload(), rules)
+		p["standards"] = arr{documented("std-ord", "NeTEx", "ord")}
+		standard := conceptWith("st", "standardord")
+		standard["anchors"] = arr{obj{"standardID": "std-ord", "kind": "exact"}}
+		p["concepts"] = arr{
+			conceptWith("pf", "ord"),
+			conceptWith("pd", "x-pd", labelOf("pd-ord", "ord", obj{"status": "preferred"})),
+			conceptWith("ad", "x-ad", labelOf("ad-ord", "ord", obj{})),
+			standard,
+			conceptWith("hd", "x-hd", obj{"id": "hd-ord", "form": "ord", "kind": "hidden"}),
+			conceptWith("dp", "x-dp", labelOf("dp-ord", "ord", obj{"status": "deprecated"})),
+		}
+		return p
+	}
+	for rules, deprecated := range map[string]int{"prototype-v1": 2, "prototype-v2": 1} {
+		res, err := mustLoadMinor1(t, statuses(rules)).Lookup(Query{Term: "ord"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for id, want := range map[string]struct {
+			score  int
+			status string
+		}{"pf": {3, "pref"}, "pd": {3, "preferred"}, "ad": {2, "admitted"}, "st": {2, "standard"}, "hd": {2, "hidden"},
+			"dp": {deprecated, "deprecated"}} {
+			if score, status := scoreOf(t, res, id); score != want.score || status != want.status {
+				t.Errorf("%s: %s scores %d (%s), want %d (%s)", rules, id, score, status, want.score, want.status)
+			}
+		}
+
+		// Two admitted and one deprecated, status points alone (weightPayload's c, no query context): 2, 2 and
+		// 2 (v1) or 1 (v2), all shortlisted; c's margin is 0 or -1.
+		res, err = mustLoad(t, withRules(weightPayload(obj{}, obj{}), rules)).Lookup(Query{Term: "ord"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := res.Candidates[len(res.Candidates)-1]
+		if !res.Ambiguous || !slices.Equal(ids(res.Candidates), []string{"a", "b", "c"}) || c.RuleScore != deprecated ||
+			c.Confidence.RuleMargin != deprecated-2 {
+			t.Errorf("%s: candidates %v, c %d margin %d", rules, ids(res.Candidates), c.RuleScore, c.Confidence.RuleMargin)
+		}
+		// A deprecated-only hit still recommends the meaning's preferred label.
+		p := withRules(weightPayload(obj{}, obj{}), rules)
+		p["concepts"] = concepts(p)[2:]
+		res, err = mustLoad(t, p).Lookup(Query{Term: "ord"})
+		if err != nil || len(res.Candidates) != 1 || res.Candidates[0].PreferredLabel != "c-navn" || res.Candidates[0].RuleScore != deprecated {
+			t.Errorf("%s: deprecated-only hit %v, %+v", rules, err, res.Candidates)
+		}
+	}
+
+	// A preferred label scoped to the passenger (a) against an admitted rival (b): the passenger gets 3 + 2 = 5 under
+	// both; another sender gets admitted 2; with no sender (only a recipient) v1 scores preferred 3, v2 admitted 2.
+	// An unscoped preferred label scores 3 in all three cases.
+	scoped := obj{"status": "preferred", "perspectives": arr{"passenger"}}
+	queries := map[string]Query{
+		"passenger": {Term: "ord", Sender: "passenger"},
+		"developer": {Term: "ord", Sender: "developer"},
+		"absent":    {Term: "ord", Recipient: "passenger"},
+	}
+	for rules, want := range map[string]map[string]struct {
+		score  int
+		status string
+	}{
+		"prototype-v1": {"passenger": {5, "preferred"}, "developer": {2, "admitted"}, "absent": {3, "preferred"}},
+		"prototype-v2": {"passenger": {5, "preferred"}, "developer": {2, "admitted"}, "absent": {2, "admitted"}},
+	} {
+		e := mustLoad(t, withRules(weightPayload(maps.Clone(scoped), obj{}), rules))
+		unscoped := mustLoad(t, withRules(weightPayload(obj{"status": "preferred"}, obj{}), rules))
+		for name, q := range queries {
+			res, err := e.Lookup(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if score, status := scoreOf(t, res, "a"); score != want[name].score || status != want[name].status {
+				t.Errorf("%s %s: scoped preferred scores %d (%s), want %+v", rules, name, score, status, want[name])
+			}
+			for _, c := range slices.Concat(res.Candidates, res.Alternatives) {
+				if c.ConceptID == "a" && c.Labels[0].Status != "preferred" {
+					t.Errorf("%s %s: label row status %q, want the stored preferred", rules, name, c.Labels[0].Status)
+				}
+			}
+			res, err = unscoped.Lookup(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if score, status := scoreOf(t, res, "a"); score != 3 || status != "preferred" {
+				t.Errorf("%s %s: unscoped preferred scores %d (%s), want 3", rules, name, score, status)
+			}
+		}
+	}
+}
+
+// TestSoleReferentConfidence: the only referent is low under prototype-v2 when its surviving entry has a
+// context-mismatch reason, whatever the score, and medium otherwise; always sole-referent with margin 0.
+func TestSoleReferentConfidence(t *testing.T) {
+	payload := func(rules string, untagged bool) obj {
+		p := withRules(testPayload(), rules)
+		p["standards"] = arr{}
+		labels := arr{labelOf("o-ord", "ord", obj{"contexts": arr{"mode-rail"},
+			"examples": arr{obj{"id": "o-ord-x1", "text": "ord 7 stor port"}}})}
+		if untagged {
+			labels = append(labels, labelOf("o-ord-2", "ord", obj{}))
+		}
+		p["concepts"] = arr{conceptWith("o", "ordet", labels...)}
+		return p
+	}
+	const phrase = "ord 42 stor port" // number shape 2 + stor and port 2 = example cue 4
+	cases := []struct {
+		name     string
+		untagged bool
+		q        Query
+		score    int
+		v1, v2   ConfidenceLevel
+	}{
+		{"mismatch at 0", false, Query{Term: "ord", Contexts: []string{"mode-bus"}}, 0, ConfidenceMedium, ConfidenceLow},
+		{"mismatch at 4", false, Query{Term: "ord", Phrase: phrase, Contexts: []string{"mode-bus"}}, 4, ConfidenceMedium, ConfidenceLow},
+		{"no context", false, Query{Term: "ord"}, 2, ConfidenceMedium, ConfidenceMedium},
+		{"match and cue at 8", false, Query{Term: "ord", Phrase: phrase, Contexts: []string{"mode-rail"}}, 8, ConfidenceMedium, ConfidenceMedium},
+		// The mismatching entry (0) loses to the untagged one (2), so its mismatch does not count.
+		{"mismatch on a discarded entry", true, Query{Term: "ord", Contexts: []string{"mode-bus"}}, 2, ConfidenceMedium, ConfidenceMedium},
+	}
+	for _, rules := range []string{"prototype-v1", "prototype-v2"} {
+		for _, tc := range cases {
+			res, err := mustLoad(t, payload(rules, tc.untagged)).Lookup(tc.q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			level := tc.v1
+			if rules == "prototype-v2" {
+				level = tc.v2
+			}
+			c := res.Candidates[0]
+			if len(res.Candidates) != 1 || res.Ambiguous || c.RuleScore != tc.score || c.Confidence != (Confidence{level, BasisSoleReferent, 0}) {
+				t.Errorf("%s %s: score %d, confidence %+v; want %d, %s", rules, tc.name, c.RuleScore, c.Confidence, tc.score, level)
+			}
+		}
+	}
+}
+
+// TestRuleTie: at an integer gap of 0 prototype-v2 gives the shortlist prototype-v1 gives (TestWeightBoundaries),
+// ambiguous and low with margin 0; weights order the tied meanings, and concept ID orders them when rankMillis ties
+// too.
+func TestRuleTie(t *testing.T) {
+	for _, tc := range []struct {
+		weights []obj
+		order   []string
+	}{
+		{nil, []string{"a", "b"}},
+		{[]obj{weight("b-ord", 0, 1000)}, []string{"b", "a"}},
+	} {
+		_, res := lookupOutcome(t, mustLoad(t, withRules(weightPayload(obj{}, obj{}, tc.weights...), "prototype-v2")))
+		if !res.Ambiguous || !slices.Equal(ids(res.Candidates), tc.order) || !slices.Equal(ids(res.Alternatives), []string{"c"}) ||
+			res.Candidates[0].Confidence != (Confidence{ConfidenceLow, BasisAmbiguous, 0}) {
+			t.Errorf("%v: ambiguous %v, candidates %v, alternatives %v, %+v", tc.weights, res.Ambiguous,
+				ids(res.Candidates), ids(res.Alternatives), res.Candidates[0].Confidence)
 		}
 	}
 }
