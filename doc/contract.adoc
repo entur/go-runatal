@@ -221,7 +221,7 @@ existing perspective list, or (b) the entry is `primary` and at least one hit of
 is an entry in the set ranked for the lookup (the entries of the matched key, or the eligible head entries of a
 compound fallback), tested before best-entry selection and referent collapse; an entry of the same concept never
 triggers (b). The reason value is the sender ID. An absent sender adds zero points, including when a recipient is
-named. The `primary` bonus is a scoring default that levels the field against tagged rivals and never creates a lead.
+named. The `primary` bonus is a scoring default that applies only against a tagged rival.
 Label rows still report their stored perspectives, and derived entries use the `standardVocabulary` list.
 |===
 

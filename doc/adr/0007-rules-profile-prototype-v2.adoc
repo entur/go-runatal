@@ -49,8 +49,8 @@ are unchanged.
   another concept satisfies (a). A hit is an entry in the set ranked for the lookup: the entries of the matched key,
   or the eligible head entries of a compound fallback. The test is on entries, before best-entry selection and
   referent collapse; an entry of the same concept never triggers (b). The reason value is the sender ID. An absent
-  sender adds zero points, including when a recipient is named. The bonus levels the field and never creates a lead:
-  with no entry tagged for the sender it is not awarded. It is a scoring default: label rows still report their stored
+  sender adds zero points, including when a recipient is named. With no entry of another
+  concept tagged for the sender it is not awarded to a `primary` entry. It is a scoring default: label rows still report their stored
   perspectives, and derived entries use the `standardVocabulary` list.
 . *Status.* Score `primary` and effective `preferred` at 3, `admitted`, `standard` and `hidden` at 2, and `deprecated` at
   1. Score a stored `preferred` with a nonempty perspective list as `admitted` unless the query names a sender in that
@@ -166,6 +166,8 @@ Unchanged on purpose:
 * A caller no longer sees which hidden spelling matched beyond its own term.
 * The engine carries two profiles until `prototype-v1` is retired.
 * The `sender` bonus can still narrow a lead that a tagged rival earned with an example cue.
+* The `sender` bonus can still create a lead: a rival whose `deprecated` label is tagged for the sender scores
+  1 + 2 = 3, the `primary` entry scores 3 + 2 = 5, and the result is one candidate at `medium` with margin 2.
 * Coincidental splits still pass (a word that is not a compound but is spelled as two known words). The answer is
   `low`, is marked `compound-head`, and the tool tells the caller to say that the whole word is unknown.
 * A compound whose first part is not in the dictionary stays a miss.

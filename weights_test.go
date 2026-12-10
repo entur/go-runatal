@@ -244,6 +244,7 @@ func billettPayload(rules string) obj {
 // TestSenderPoints: under prototype-v2 a primary entry gets the sender points when the query names a sender and another
 // concept has an entry tagged for it; other entries, as under prototype-v1, when the sender is in their perspectives.
 func TestSenderPoints(t *testing.T) {
+	ticketScore := map[string]int{"prototype-v1": 3, "prototype-v2": 5}
 	// Passenger: v1 ticket 3, the tagged three 2 + 2 = 4; v2 ticket 3 + 2 = 5. All within one point of the top.
 	for rules, want := range map[string]struct {
 		order  []string
@@ -263,9 +264,9 @@ func TestSenderPoints(t *testing.T) {
 			t.Errorf("%s: ambiguous %v, candidates %v, alternatives %v, lead confidence %+v", rules, res.Ambiguous,
 				ids(res.Candidates), ids(res.Alternatives), lead.Confidence)
 		}
-		for _, id := range want.order[1:3] {
-			if score, _ := scoreOf(t, res, id); score != 4 {
-				t.Errorf("%s: %s scores %d, want 4", rules, id, score)
+		for id, want := range map[string]int{"ticket": ticketScore[rules], "ticket-check": 4, "ticket-machine": 4, "ticket-receipt": 4} {
+			if score, _ := scoreOf(t, res, id); score != want {
+				t.Errorf("%s: %s scores %d, want %d", rules, id, score, want)
 			}
 		}
 		// The matched label row keeps the stored status and perspectives: primary, none.
@@ -338,15 +339,6 @@ func TestPrimarySenderPoints(t *testing.T) {
 		concepts []any
 		v1, v2   result
 	}{
-		// Own concept primary 3 and three tagged rivals 2+2: the own concept leads with the bonus under v2.
-		{"three tagged rivals", []any{
-			conceptWith("t", "billett"),
-			conceptWith("r1", "x-r1", passenger("r1-b")),
-			conceptWith("r2", "x-r2", passenger("r2-b")),
-			conceptWith("r3", "x-r3", passenger("r3-b")),
-		},
-			result{map[string]int{"t": 3, "r1": 4, "r2": 4, "r3": 4}, true, ConfidenceLow, BasisAmbiguous},
-			result{map[string]int{"t": 5, "r1": 4, "r2": 4, "r3": 4}, true, ConfidenceLow, BasisAmbiguous}},
 		// Four untagged admitted rivals: nothing is tagged, so no bonus: 3 against 2, ambiguous, under both.
 		{"untagged rivals", []any{
 			conceptWith("t", "billett"),
