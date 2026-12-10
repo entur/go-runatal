@@ -241,9 +241,10 @@ func billettPayload(rules string) obj {
 	return p
 }
 
-// TestSenderPoints: under prototype-v2 a primary entry gets the sender points whenever the query names a sender; other
-// entries, as under prototype-v1, when the sender is in their perspectives.
+// TestSenderPoints: under prototype-v2 a primary entry gets the sender points when the query names a sender and another
+// concept has an entry tagged for it; other entries, as under prototype-v1, when the sender is in their perspectives.
 func TestSenderPoints(t *testing.T) {
+	ticketScore := map[string]int{"prototype-v1": 3, "prototype-v2": 5}
 	// Passenger: v1 ticket 3, the tagged three 2 + 2 = 4; v2 ticket 3 + 2 = 5. All within one point of the top.
 	for rules, want := range map[string]struct {
 		order  []string
@@ -263,9 +264,9 @@ func TestSenderPoints(t *testing.T) {
 			t.Errorf("%s: ambiguous %v, candidates %v, alternatives %v, lead confidence %+v", rules, res.Ambiguous,
 				ids(res.Candidates), ids(res.Alternatives), lead.Confidence)
 		}
-		for _, id := range want.order[1:3] {
-			if score, _ := scoreOf(t, res, id); score != 4 {
-				t.Errorf("%s: %s scores %d, want 4", rules, id, score)
+		for id, want := range map[string]int{"ticket": ticketScore[rules], "ticket-check": 4, "ticket-machine": 4, "ticket-receipt": 4} {
+			if score, _ := scoreOf(t, res, id); score != want {
+				t.Errorf("%s: %s scores %d, want %d", rules, id, score, want)
 			}
 		}
 		// The matched label row keeps the stored status and perspectives: primary, none.
@@ -286,14 +287,14 @@ func TestSenderPoints(t *testing.T) {
 				}
 			}
 		}
-		// A sender outside the perspectives: the ticket gets the bonus only under v2; the tagged ones score 2.
+		// A sender outside the perspectives: no entry is tagged for it, so the ticket stays at 3 under both; the tagged
+		// ones score 2.
 		res, err = e.Lookup(Query{Term: "billett", Sender: "developer"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantTicket := map[string]int{"prototype-v1": 3, "prototype-v2": 5}[rules]
-		if score, _ := scoreOf(t, res, "ticket"); score != wantTicket {
-			t.Errorf("%s developer: ticket scores %d, want %d", rules, score, wantTicket)
+		if score, _ := scoreOf(t, res, "ticket"); score != 3 {
+			t.Errorf("%s developer: ticket scores %d, want 3", rules, score)
 		}
 		if score, _ := scoreOf(t, res, "ticket-check"); score != 2 {
 			t.Errorf("%s developer: ticket-check scores %d, want 2", rules, score)
@@ -310,6 +311,87 @@ func TestSenderPoints(t *testing.T) {
 			}
 			if score, status := scoreOf(t, res, "quay"); score != want || status != "standard" {
 				t.Errorf("%s %s: quay scores %d (%s), want %d", rules, sender, score, status, want)
+			}
+		}
+	}
+}
+
+// TestPrimarySenderPoints: under prototype-v2 a primary entry gets the sender points only when an entry of another
+// concept is tagged for the sender. Under prototype-v1 it never does. Words are synthetic; no weights and no cues.
+func TestPrimarySenderPoints(t *testing.T) {
+	passenger := func(id string) obj { return labelOf(id, "billett", obj{"perspectives": arr{"passenger"}}) }
+	developer := func(id string) obj { return labelOf(id, "billett", obj{"perspectives": arr{"developer"}}) }
+	plain := func(id string) obj { return labelOf(id, "billett", obj{}) }
+	build := func(rules string, cs ...any) obj {
+		p := withRules(testPayload(), rules)
+		p["standards"] = arr{}
+		p["concepts"] = cs
+		return p
+	}
+	type result struct {
+		scores    map[string]int
+		ambiguous bool
+		level     ConfidenceLevel
+		basis     ConfidenceBasis
+	}
+	cases := []struct {
+		name     string
+		concepts []any
+		v1, v2   result
+	}{
+		// Four untagged admitted rivals: nothing is tagged, so no bonus: 3 against 2, ambiguous, under both.
+		{"untagged rivals", []any{
+			conceptWith("t", "billett"),
+			conceptWith("r1", "x-r1", plain("r1-b")),
+			conceptWith("r2", "x-r2", plain("r2-b")),
+			conceptWith("r3", "x-r3", plain("r3-b")),
+			conceptWith("r4", "x-r4", plain("r4-b")),
+		},
+			result{map[string]int{"t": 3, "r1": 2, "r2": 2, "r3": 2, "r4": 2}, true, ConfidenceLow, BasisAmbiguous},
+			result{map[string]int{"t": 3, "r1": 2, "r2": 2, "r3": 2, "r4": 2}, true, ConfidenceLow, BasisAmbiguous}},
+		// A sole referent has no other concept: 3, sole-referent, medium.
+		{"sole referent", []any{conceptWith("t", "billett")},
+			result{map[string]int{"t": 3}, false, ConfidenceMedium, BasisSoleReferent},
+			result{map[string]int{"t": 3}, false, ConfidenceMedium, BasisSoleReferent}},
+		// Two concepts primary for the form and a third tagged: under v2 both primaries get the bonus.
+		{"two primaries", []any{
+			conceptWith("t1", "billett"),
+			conceptWith("t2", "billett"),
+			conceptWith("r1", "x-r1", passenger("r1-b")),
+		},
+			result{map[string]int{"t1": 3, "t2": 3, "r1": 4}, true, ConfidenceLow, BasisAmbiguous},
+			result{map[string]int{"t1": 5, "t2": 5, "r1": 4}, true, ConfidenceLow, BasisAmbiguous}},
+		// The only tagged entry is the primary concept's own: no bonus on its primary entry; the tagged entry (4) is the
+		// concept's best entry. The untagged rival stays at 2.
+		{"own tagged entry", []any{
+			conceptWith("t", "billett", passenger("t-b")),
+			conceptWith("r1", "x-r1", plain("r1-b")),
+		},
+			result{map[string]int{"t": 4, "r1": 2}, false, ConfidenceMedium, BasisMarginNoCue},
+			result{map[string]int{"t": 4, "r1": 2}, false, ConfidenceMedium, BasisMarginNoCue}},
+		// A rival tagged for another sender than the query's: no bonus.
+		{"other sender", []any{
+			conceptWith("t", "billett"),
+			conceptWith("r1", "x-r1", developer("r1-b")),
+		},
+			result{map[string]int{"t": 3, "r1": 2}, true, ConfidenceLow, BasisAmbiguous},
+			result{map[string]int{"t": 3, "r1": 2}, true, ConfidenceLow, BasisAmbiguous}},
+	}
+	for _, tc := range cases {
+		for rules, want := range map[string]result{"prototype-v1": tc.v1, "prototype-v2": tc.v2} {
+			res, err := mustLoad(t, build(rules, tc.concepts...)).Lookup(Query{Term: "billett", Sender: "passenger"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for id, score := range want.scores {
+				if got, _ := scoreOf(t, res, id); got != score {
+					t.Errorf("%s %s: %s scores %d, want %d", tc.name, rules, id, got, score)
+				}
+			}
+			c := res.Candidates[0].Confidence
+			if res.Ambiguous != want.ambiguous || c.Level != want.level || c.Basis != want.basis {
+				t.Errorf("%s %s: ambiguous %v, confidence %+v, want ambiguous %v %s %s", tc.name, rules, res.Ambiguous, c,
+					want.ambiguous, want.level, want.basis)
 			}
 		}
 	}
