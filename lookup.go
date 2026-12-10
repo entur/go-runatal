@@ -242,6 +242,14 @@ func (e *Engine) rank(p *preparedQuery, hits []int, v2 bool) ([]sense, map[int]*
 	phrase := shapePhrase(p.phraseTokens)
 	var senses []sense
 	pos := map[int]int{}
+	var tagged []int // concepts with a hit tagged for the sender (at most two kept), prototype-v2 with a sender only
+	if v2 && p.sender >= 0 {
+		for _, ei := range hits {
+			if en := &e.entries[ei]; contains(en.by, p.sender) && !slices.Contains(tagged, en.concept) && len(tagged) < 2 {
+				tagged = append(tagged, en.concept)
+			}
+		}
+	}
 	for _, ei := range hits {
 		en := &e.entries[ei]
 		status := en.status
@@ -250,7 +258,7 @@ func (e *Engine) rank(p *preparedQuery, hits []int, v2 bool) ([]sense, map[int]*
 		}
 		score := status.rank(v2)
 		reasons := []Reason{{Code: ReasonStatus, Value: status.String(), Points: score}}
-		if p.sender >= 0 && (contains(en.by, p.sender) || v2 && en.status == statusPref) {
+		if p.sender >= 0 && (contains(en.by, p.sender) || v2 && en.status == statusPref && rivalTagged(tagged, en.concept)) {
 			score += senderPoints
 			reasons = append(reasons, Reason{Code: ReasonSender, Value: e.perspectiveID(p.sender), Points: senderPoints})
 		}
@@ -297,6 +305,12 @@ func (e *Engine) rank(p *preparedQuery, hits []int, v2 bool) ([]sense, map[int]*
 		ranked = append(ranked, s)
 	}
 	return ranked, cues
+}
+
+// rivalTagged reports whether a concept other than c has a hit tagged for the sender; tagged holds up to two such
+// concepts, so one of them differs from c unless every tagged hit is c's own.
+func rivalTagged(tagged []int, c int) bool {
+	return slices.ContainsFunc(tagged, func(t int) bool { return t != c })
 }
 
 // cueSchemes returns the schemes of single-word entries for the phrase's lemmas (excluding the term's own tokens)
