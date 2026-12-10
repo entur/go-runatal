@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/entur/go-runatal/compare/v0.5.0...v0.5.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* give a preferred label sender points only against a tagged rival ([#25](https://github.com/entur/go-runatal/issues/25)) ([509531a](https://github.com/entur/go-runatal/commit/509531a3f7fc30a806724f008167e57947762944))
+
 ## [0.5.0](https://github.com/entur/go-runatal/compare/v0.4.0...v0.5.0) (2026-12-09)
 
 
