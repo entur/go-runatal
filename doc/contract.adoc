@@ -777,7 +777,8 @@ in ascending `__name__` order and can use index merging.
   Every addition requires distinct, existing evidence sources and defaults to `internal` unless the curator
   chooses `disclose`. All partner targets must exist in the current partner projection, even for internal edits.
   The `withheld` marker cannot serve as evidence.
-* The host confirms the action, canonical proposal, addition and revision. `Approve` rechecks them in `Write`
+* The host confirms the action, canonical proposal, addition and revision, and passes `Approve` the `Resolution`
+  that `Resolve` returned, unchanged: `Record.At` is compared exactly. `Approve` rechecks them in `Write`
   and atomically publishes the edit, records approval, clears owners and expires the row. A retained approval
   succeeds without writing or advancing the revision. After TTL deletion, compare the entire concept at its ID
   or the entire label or example under its confirmed parent. A match proves publication of the exact addition

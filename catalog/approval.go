@@ -41,7 +41,10 @@ type Resolution struct {
 }
 
 // Resolve reads the proposal and catalog in a single snapshot. The host binds
-// the action, canonical proposal, addition and revision into its confirmation.
+// the action, canonical proposal, addition and revision into its confirmation
+// and passes Approve the returned Resolution unchanged: Record.At is compared
+// exactly, so a copy rebuilt from canonical fields or stored at lower time
+// precision can let a published twin be taken for this proposal's approval.
 func (s *Suggestions) Resolve(ctx context.Context, id string, choice Choice) (Resolution, error) {
 	ctx, cancel := context.WithTimeout(ctx, decisionTimeout)
 	defer cancel()
