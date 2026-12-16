@@ -658,8 +658,11 @@ and database and owns the client. Every database writer must be trusted to publi
 
 === Documents
 
-Each of the six collections stores one document per A.3 record. The document key is the unpadded URL-safe
-base64 encoding of the exact UTF-8 `id` (`DocumentKey`). The record keeps its `id` and wire field names. A
+Each of the six collections stores one document per A.3 record. The document key is the exact UTF-8 `id`
+(`DocumentKey`), with `%` and `/` percent-encoded as `%25` and `%2F`. If the result is `.`, `..` or matches
+`+__.*__+`, which Firestore reserves, its first byte is percent-encoded too (`%2E`, `%5F`). A key is therefore
+readable and maps back to exactly one ID. A write whose key would exceed Firestore's 1,500 bytes is refused before
+it commits. The record keeps its `id` and wire field names. A
 nonnegative integer `position` orders each collection, with no ties. Array order within a document is curated.
 Unknown fields, including approval fields, are rejected. Presence in the catalog means approval.
 
