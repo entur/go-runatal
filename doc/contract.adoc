@@ -678,8 +678,9 @@ All nested facts and all records except sources may carry `internal` (boolean, d
 Neither `internal` nor `position` appears in a payload. Evidence lists follow A.4.
 
 * `meta/catalog` holds `revision` (positive int64), `changedAt` (UTC timestamp at microsecond precision) and
-  `policy` (integer). Raise `policy` only for incompatible projection or catalog semantics, after upgrading all
-  writers. Formatting alone needs no change.
+  `policy` (integer). Each successful `Write` stores the module's `catalog.Policy` constant (currently 1). Raise it only
+  for incompatible changes to the projection or catalog semantics, after upgrading all writers. Formatting
+  changes do not raise it.
 * `editions/<edition>` holds the verbatim A.2 JSON in a bytes field named `manifest`. `payloads/<edition>` holds
   the compressed payload in a bytes field named `gzip`. Both editions use the same revision and timestamp.
 
@@ -689,7 +690,8 @@ Every catalog write, including approval and restore, uses one Firestore transact
 
 . Read `meta/catalog` and all six collections before any write. Missing metadata starts at revision zero only
   if both publication pairs can be created without overwriting any document.
-. Refuse a stored policy above the writer's version or a mismatch with a supplied expected revision.
+. Return `ErrPolicy` if the stored `policy` exceeds `catalog.Policy`. Refuse a mismatch with a supplied
+  expected revision.
 . Apply the change in memory. A callback may include related writes, such as a decision, in this transaction.
   Firestore may retry the whole operation.
 . Strictly validate the edited records as on read, including keys, positions and reserved IDs. Check all

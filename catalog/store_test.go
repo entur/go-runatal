@@ -72,8 +72,7 @@ func TestWriteAndFetch(t *testing.T) {
 	client := emulator(t)
 	ctx := t.Context()
 	s := Store{Client: client, Edition: runatal.EditionPartner}
-	opts := WriteOptions{Policy: 1}
-	rev, err := Write(ctx, client, opts, func(_ context.Context, _ *firestore.Transaction, c *Catalog) error {
+	rev, err := Write(ctx, client, WriteOptions{}, func(_ context.Context, _ *firestore.Transaction, c *Catalog) error {
 		*c = fixture()
 		return nil
 	})
@@ -84,8 +83,11 @@ func TestWriteAndFetch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := before.Data()["policy"]; got != Policy {
+		t.Fatalf("stored policy = %v, want %d", got, Policy)
+	}
 	decision := client.Doc("decisions/one")
-	opts.ExpectedRevision = &rev
+	opts := WriteOptions{ExpectedRevision: &rev}
 	_, err = Write(ctx, client, opts, func(_ context.Context, tx *firestore.Transaction, c *Catalog) error {
 		c.Schemes[1].Position = 0
 		return tx.Set(decision, map[string]any{"revision": 2})

@@ -16,6 +16,10 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// Policy is the module's catalog policy version. Raise it only for an incompatible
+// change to the projection or catalog semantics. Formatting changes do not raise it.
+const Policy int64 = 1
+
 var (
 	// ErrStaleRevision means the catalog moved since the caller read it.
 	ErrStaleRevision = errors.New("catalog revision changed")
@@ -25,9 +29,8 @@ var (
 	ErrCommitUnknown = errors.New("catalog commit outcome unknown")
 )
 
-// WriteOptions identifies the writer's policy and optional revision constraints.
+// WriteOptions sets optional revision constraints for publication.
 type WriteOptions struct {
-	Policy           int64
 	ExpectedRevision *int64 // nil skips the check, zero matches an unpublished catalog
 	RevisionFloor    int64  // minimum new sequence when restoring
 }
@@ -130,7 +133,7 @@ func read(client *firestore.Client, tx *firestore.Transaction) (metadata, []Docu
 // The original records must stay independent of in-place edits to nested lists.
 func prepare(meta metadata, docs []Document, opts WriteOptions, now time.Time,
 	edit func(*Catalog) error) (metadata, map[string]any, error) {
-	if meta.Policy > opts.Policy {
+	if meta.Policy > Policy {
 		return metadata{}, nil, ErrPolicy
 	}
 	if opts.ExpectedRevision != nil && *opts.ExpectedRevision != meta.Revision {
@@ -158,7 +161,7 @@ func prepare(meta metadata, docs []Document, opts WriteOptions, now time.Time,
 		meta.ChangedAt = now.UTC().Truncate(time.Microsecond)
 	}
 	meta.Revision = max(meta.Revision+1, opts.RevisionFloor)
-	meta.Policy = opts.Policy
+	meta.Policy = Policy
 	pair, err := Render(edited, meta.Revision, meta.ChangedAt)
 	if err != nil {
 		return metadata{}, nil, err

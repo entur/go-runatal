@@ -16,12 +16,12 @@ import (
 )
 
 func TestPrepare(t *testing.T) {
-	meta := metadata{8, time.Unix(100, 0).UTC(), 2}
+	meta := metadata{8, time.Unix(100, 0).UTC(), Policy - 1}
 	now := time.Unix(200, 123456789)
 	c := fixture()
 	c.Sources = append(c.Sources, Source{Record: Record{"extra", 4}, Title: "Extra"})
 	docs := c.Documents()
-	opts := WriteOptions{Policy: 3, ExpectedRevision: &meta.Revision}
+	opts := WriteOptions{ExpectedRevision: &meta.Revision}
 	next, writes, err := prepare(meta, docs, opts, now, func(c *Catalog) error {
 		c.Concepts[0].Labels[0].Examples[0].Text = "New paint"
 		c.Contexts = append(c.Contexts, Ref{Record: Record{"shop", 2}})
@@ -31,7 +31,7 @@ func TestPrepare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (metadata{9, now.UTC().Truncate(time.Microsecond), 3}); next != want {
+	if want := (metadata{9, now.UTC().Truncate(time.Microsecond), Policy}); next != want {
 		t.Fatalf("metadata = %+v, want %+v", next, want)
 	}
 	if v, ok := writes["sources/"+DocumentKey("extra")]; !ok || v != nil ||
@@ -54,17 +54,20 @@ func TestPrepare(t *testing.T) {
 
 func TestRefusals(t *testing.T) {
 	docs := fixture().Documents()
-	meta := metadata{4, time.Unix(100, 0), 2}
+	meta := metadata{4, time.Unix(100, 0), Policy}
+	newer := meta
+	newer.Policy = Policy + 1
 	for _, tc := range []struct {
 		name string
+		meta metadata
 		opts WriteOptions
 		want error
 	}{
-		{"old writer", WriteOptions{Policy: 1}, ErrPolicy},
-		{"stale edit", WriteOptions{Policy: 2, ExpectedRevision: new(int64(3))}, ErrStaleRevision},
+		{"old writer", newer, WriteOptions{}, ErrPolicy},
+		{"stale edit", meta, WriteOptions{ExpectedRevision: new(int64(3))}, ErrStaleRevision},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, writes, err := prepare(meta, docs, tc.opts, time.Now(), func(*Catalog) error {
+			_, writes, err := prepare(tc.meta, docs, tc.opts, time.Now(), func(*Catalog) error {
 				t.Fatal("called edit despite failed precondition")
 				return nil
 			})
@@ -94,7 +97,7 @@ func TestRefusals(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, writes, err := prepare(meta, docs, WriteOptions{Policy: 2}, time.Now(), func(c *Catalog) error {
+			_, writes, err := prepare(meta, docs, WriteOptions{}, time.Now(), func(c *Catalog) error {
 				tc.edit(c)
 				return nil
 			})
