@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,10 +18,10 @@ func TestAddProposal(t *testing.T) {
 		Term: "azure", Meaning: "A shade", Language: "nb"}
 	choice := Choice{SchemeID: "palette", SourceIDs: SourceIDs{"index"}}
 	c := fixture()
-	a, err := addProposal(&c, rec, choice, 8)
-	want := Concept{Record: Record{"concept-r9", 5}, SchemeID: "palette", RenderingMode: "preferredTerm",
+	a, err := addProposal(&c, rec, choice)
+	want := Concept{Record: Record{"azure", 5}, SchemeID: "palette", RenderingMode: "preferredTerm",
 		SourceIDs: SourceIDs{"index"}, Internal: true,
-		PreferredLabels: []PreferredLabel{{ID: "preferred-r9", Form: "azure", Language: "nb", Internal: true, SourceIDs: SourceIDs{"index"}}},
+		PreferredLabels: []PreferredLabel{{ID: "azure-nb", Form: "azure", Language: "nb", Internal: true, SourceIDs: SourceIDs{"index"}}},
 		Definitions:     []Note{{Text: "A shade", Language: new("nb"), Internal: true, SourceIDs: SourceIDs{"index"}}}}
 	if err != nil || !reflect.DeepEqual(a, Addition{Concept: &want}) || !reflect.DeepEqual(c.Concepts[5], want) {
 		t.Fatalf("new concept: %+v, %v", a.Concept, err)
@@ -30,8 +31,8 @@ func TestAddProposal(t *testing.T) {
 	}
 	rec.Kind, rec.ConceptID, rec.Contexts = runatal.SuggestionSense, "blue", []string{"art"}
 	choice.SchemeID, choice.Disclose = "", true
-	a, err = addProposal(&c, rec, choice, 9)
-	label := Label{ID: "label-r10", Form: "azure", Language: new("nb"), Kind: "alternative",
+	a, err = addProposal(&c, rec, choice)
+	label := Label{ID: "blue-azure", Form: "azure", Language: new("nb"), Kind: "alternative",
 		Contexts: []string{"art"}, SourceIDs: SourceIDs{"index"}}
 	visible := project(c, true).Concepts[0].Labels
 	if err != nil || !reflect.DeepEqual(a, Addition{ConceptID: "blue", Label: &label}) || !a.present(&c) ||
@@ -40,6 +41,57 @@ func TestAddProposal(t *testing.T) {
 	}
 	if _, err := Render(c, 10, time.Unix(100, 0)); err != nil {
 		t.Fatal(err)
+	}
+	// Approving the same sense and term again skips the IDs now taken in each namespace.
+	if a, err := addProposal(&c, rec, choice); err != nil || a.Label.ID != "blue-azure-2" {
+		t.Fatalf("second label: %+v, %v", a.Label, err)
+	}
+	rec.Kind, rec.ConceptID, rec.Contexts, choice.SchemeID = runatal.SuggestionTerm, "", nil, "palette"
+	a, err = addProposal(&c, rec, choice)
+	if err != nil || a.Concept.ID != "azure-2" || a.Concept.PreferredLabels[0].ID != "azure-2-nb" {
+		t.Fatalf("second concept: %+v, %v", a.Concept, err)
+	}
+	// The label ID "sky" leaves the concept ID "sky" free.
+	rec.Term = "Sky"
+	a, err = addProposal(&c, rec, choice)
+	if err != nil || a.Concept.ID != "sky" || a.Concept.PreferredLabels[0].ID != "sky-nb" {
+		t.Fatalf("concept named after a label: %+v, %v", a.Concept, err)
+	}
+}
+
+func TestNewID(t *testing.T) {
+	a511 := strings.Repeat("a", 511)
+	for _, tc := range []struct {
+		text  string
+		taken []string
+		want  string
+	}{
+		{"Change Control Board", nil, "change-control-board"},
+		{"check-in/check-out", nil, "check-in-check-out"},
+		{"  «Rush» -- hour!? ", nil, "rush-hour"},
+		{"Linje 31E", nil, "linje-31e"},
+		{"Blåbærsyltetøy", nil, "blåbærsyltetøy"},
+		{"ÆRØ Å", nil, "ærø-å"},
+		{"Bla\u030Abær", nil, "blåbær"}, // NFC composes a + U+030A COMBINING RING ABOVE
+		{"Straße", nil, "strasse"},      // full case folding
+		{"azure", []string{"azure"}, "azure-2"},
+		{"azure", []string{"azure", "azure-2", "azure-4"}, "azure-3"},
+		{"azure", []string{"azure-2"}, "azure"},
+		{"?!", nil, "concept"},
+		{"_", []string{"concept"}, "concept-2"},
+		{a511 + "a", nil, a511 + "a"},                                         // 512 bytes fit
+		{a511 + "aa", nil, a511 + "a"},                                        // 513 bytes are cut to 512
+		{a511 + "a", []string{a511 + "a"}, a511[1:] + "-2"},                   // 510 bytes and the suffix
+		{"a" + strings.Repeat("å", 256), nil, "a" + strings.Repeat("å", 255)}, // byte 512 is inside an å
+		{a511 + " b", nil, a511},                                              // the cut ends in "-"
+	} {
+		taken := map[string]bool{}
+		for _, id := range tc.taken {
+			taken[id] = true
+		}
+		if got := newID(tc.text, taken); got != tc.want {
+			t.Errorf("newID(%q, %q) = %q, want %q", tc.text, tc.taken, got, tc.want)
+		}
 	}
 }
 
@@ -74,7 +126,7 @@ func TestPartnerTargets(t *testing.T) {
 				choice.SourceIDs = SourceIDs{tc.source}
 			}
 			c := fixture()
-			if _, err := addProposal(&c, rec, choice, 1); !errors.Is(err, ErrStaleSuggestion) || !reflect.DeepEqual(c, fixture()) {
+			if _, err := addProposal(&c, rec, choice); !errors.Is(err, ErrStaleSuggestion) || !reflect.DeepEqual(c, fixture()) {
 				t.Fatalf("ineligible target: %v", err)
 			}
 		})
@@ -83,16 +135,19 @@ func TestPartnerTargets(t *testing.T) {
 
 func TestExampleLabel(t *testing.T) {
 	c := fixture()
-	c.Concepts[0].Labels = slices.Insert(c.Concepts[0].Labels, 0, Label{ID: "draft", Form: "sky", Kind: "alternative", Internal: true})
+	// An internal label of the same form. Its ID takes the first example ID, because
+	// labels and examples share one namespace.
+	c.Concepts[0].Labels = slices.Insert(c.Concepts[0].Labels, 0,
+		Label{ID: "blue-sky-example", Form: "sky", Kind: "alternative", Internal: true})
 	rec := runatal.Suggestion{Edition: runatal.EditionInternal, Kind: runatal.SuggestionExample,
 		ConceptID: "blue", Term: "sky", Example: "Clear sky"}
 	choice := Choice{LabelID: "sky", SourceIDs: SourceIDs{"index"}}
-	if _, err := addProposal(&c, rec, choice, 1); !errors.Is(err, ErrStaleSuggestion) {
+	if _, err := addProposal(&c, rec, choice); !errors.Is(err, ErrStaleSuggestion) {
 		t.Fatalf("ambiguous label: %v", err)
 	}
 	rec.Edition = runatal.EditionPartner
-	a, err := addProposal(&c, rec, choice, 1)
-	want := Example{ID: "example-r2", Text: "Clear sky", Internal: true, SourceIDs: SourceIDs{"index"}}
+	a, err := addProposal(&c, rec, choice)
+	want := Example{ID: "blue-sky-example-2", Text: "Clear sky", Internal: true, SourceIDs: SourceIDs{"index"}}
 	labels := c.Concepts[0].Labels
 	if err != nil || !reflect.DeepEqual(a, Addition{ConceptID: "blue", LabelID: "sky", Example: &want}) || !a.present(&c) ||
 		len(labels[0].Examples) != 0 || !reflect.DeepEqual(labels[1].Examples[2], want) ||
@@ -122,7 +177,8 @@ func TestApproval(t *testing.T) {
 		t.Fatalf("foreign point read: %v", err)
 	}
 	plan, err := s.Resolve(ctx, rec.ID, choice)
-	if err != nil || plan.Revision != 1 || !reflect.DeepEqual(plan.Record, rec) {
+	if err != nil || plan.Revision != 1 || !reflect.DeepEqual(plan.Record, rec) ||
+		plan.Addition.Concept.ID != "azure" || plan.Addition.Concept.PreferredLabels[0].ID != "azure-nb" {
 		t.Fatalf("resolve: %+v, %v", plan, err)
 	}
 	if _, err := Write(ctx, client, WriteOptions{}, nil); err != nil {
@@ -165,9 +221,9 @@ func TestApproval(t *testing.T) {
 	if _, err := ref.Set(ctx, d); err != nil {
 		t.Fatal(err)
 	}
-	// Different proposals resolved at the same revision share a prospective ID.
+	// Different proposals of one term resolved at the same revision share a prospective ID.
 	second := Owner{"issuer", "two", "gallery"}
-	rival := proposal(t, s.edition, "indigo")
+	rival := proposal(t, s.edition, "Azure")
 	if err := s.Save(ctx, second, rival); err != nil {
 		t.Fatal(err)
 	}
@@ -194,6 +250,10 @@ func TestApproval(t *testing.T) {
 	}
 	if row := physical(t, s, twin.ID); row.Status != pending || !slices.Equal(row.Owners, []identity{twinOwner.identity()}) {
 		t.Fatal("pending twin lost its status or owner")
+	}
+	again, err := s.Resolve(ctx, twin.ID, choice)
+	if err != nil || again.Addition.Concept.ID != "azure-2" || again.Addition.Concept.PreferredLabels[0].ID != "azure-2-nb" {
+		t.Fatalf("twin after approval: %+v, %v", again.Addition, err)
 	}
 	if err := s.Approve(ctx, curator, plan); err != nil {
 		t.Fatalf("retry: %v", err)

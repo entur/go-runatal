@@ -4,13 +4,18 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"cloud.google.com/go/firestore"
 	"github.com/entur/go-runatal"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 // Choice supplies evidence and visibility for every approval, a scheme only
@@ -61,12 +66,15 @@ func (s *Suggestions) Resolve(ctx context.Context, id string, choice Choice) (Re
 		if err != nil {
 			return err
 		}
+		if meta.Revision < 1 {
+			return ErrStaleSuggestion
+		}
 		c, err := Decode(docs)
 		if err != nil {
 			return err
 		}
 		choice.SourceIDs = slices.Clone(choice.SourceIDs)
-		addition, err := addProposal(&c, rec, choice, meta.Revision)
+		addition, err := addProposal(&c, rec, choice)
 		if err != nil {
 			return err
 		}
@@ -93,8 +101,9 @@ func (s *Suggestions) Approve(ctx context.Context, curator Owner, plan Resolutio
 			return err
 		}
 		if d == nil {
-			// New IDs embed plan.Revision + 1. Only one commit can move R to R+1,
-			// so the exact addition is a receipt even after TTL deletes the row.
+			// The exact addition, including its IDs and position, is a receipt even
+			// after TTL deletes the row. It does not tell which proposal or revision
+			// published it.
 			if plan.Addition.present(c) {
 				return errReceived
 			}
@@ -118,7 +127,7 @@ func (s *Suggestions) Approve(ctx context.Context, curator Owner, plan Resolutio
 			}
 			return ErrStaleRevision
 		}
-		addition, err := addProposal(c, rec, plan.Choice, plan.Revision)
+		addition, err := addProposal(c, rec, plan.Choice)
 		if err != nil || !reflect.DeepEqual(addition, plan.Addition) {
 			return ErrStaleSuggestion
 		}
@@ -162,12 +171,12 @@ func find[T row](rows []T, id string) *T {
 // addProposal edits a detached catalog in Resolve and repeats the same edit
 // inside Write. Eligibility uses the current edition, including all transitive
 // partner exclusions. The actual edit always addresses the full catalog by ID.
-func addProposal(c *Catalog, rec runatal.Suggestion, choice Choice, revision int64) (Addition, error) {
+func addProposal(c *Catalog, rec runatal.Suggestion, choice Choice) (Addition, error) {
 	view := *c
 	if rec.Edition == runatal.EditionPartner {
 		view = project(*c, true)
 	}
-	if len(choice.SourceIDs) == 0 || revision < 1 || (rec.ConceptID != "" && choice.SchemeID != "") {
+	if len(choice.SourceIDs) == 0 || (rec.ConceptID != "" && choice.SchemeID != "") {
 		return Addition{}, ErrStaleSuggestion
 	}
 	available := make(map[string]bool, len(view.Sources))
@@ -180,8 +189,8 @@ func addProposal(c *Catalog, rec runatal.Suggestion, choice Choice, revision int
 		}
 		delete(available, id)
 	}
-	// A single approval occupies the next revision. Published fact IDs never
-	// contain the proposal ID, which is subject to deletion with the queue row.
+	// New IDs depend only on the proposal and the full catalog. Published fact
+	// IDs never contain the proposal ID, which is subject to deletion with the queue row.
 	internal := !choice.Disclose
 	language := rec.Language
 	sources := slices.Clone(choice.SourceIDs)
@@ -193,11 +202,16 @@ func addProposal(c *Catalog, rec runatal.Suggestion, choice Choice, revision int
 		if len(c.Concepts) == 0 || find(view.Schemes, choice.SchemeID) == nil {
 			return Addition{}, ErrStaleSuggestion
 		}
+		concepts := make(map[string]bool, len(c.Concepts))
+		for _, concept := range c.Concepts {
+			concepts[concept.ID] = true
+		}
+		id := newID(rec.Term, concepts)
 		position := c.Concepts[len(c.Concepts)-1].Position + 1
 		concept := Concept{
-			Record:   Record{fmt.Sprintf("concept-r%d", revision+1), position},
+			Record:   Record{id, position},
 			SchemeID: choice.SchemeID, RenderingMode: "preferredTerm", Internal: internal, SourceIDs: sources,
-			PreferredLabels: []PreferredLabel{{ID: fmt.Sprintf("preferred-r%d", revision+1),
+			PreferredLabels: []PreferredLabel{{ID: newID(id+" "+language, labelIDs(c)),
 				Form: rec.Term, Language: language, Internal: internal, SourceIDs: sources}},
 			Definitions: []Note{{Text: rec.Meaning, Language: &language, Internal: internal, SourceIDs: sources}},
 		}
@@ -215,7 +229,7 @@ func addProposal(c *Catalog, rec runatal.Suggestion, choice Choice, revision int
 				return Addition{}, ErrStaleSuggestion
 			}
 		}
-		label := Label{ID: fmt.Sprintf("label-r%d", revision+1), Kind: "alternative", Form: rec.Term,
+		label := Label{ID: newID(rec.ConceptID+" "+rec.Term, labelIDs(c)), Kind: "alternative", Form: rec.Term,
 			Language: &language, Contexts: slices.Clone(rec.Contexts), Internal: internal, SourceIDs: sources}
 		target.Labels = append(target.Labels, label)
 		return Addition{ConceptID: rec.ConceptID, Label: &label}, nil
@@ -236,7 +250,56 @@ func addProposal(c *Catalog, rec runatal.Suggestion, choice Choice, revision int
 		return Addition{}, ErrStaleSuggestion
 	}
 	i := slices.IndexFunc(target.Labels, func(l Label) bool { return l.ID == match })
-	example := Example{ID: fmt.Sprintf("example-r%d", revision+1), Text: rec.Example, Internal: internal, SourceIDs: sources}
+	example := Example{ID: newID(rec.ConceptID+" "+rec.Term+" example", labelIDs(c)), Text: rec.Example,
+		Internal: internal, SourceIDs: sources}
 	target.Labels[i].Examples = append(target.Labels[i].Examples, example)
 	return Addition{ConceptID: rec.ConceptID, LabelID: choice.LabelID, Example: &example}, nil
+}
+
+// labelIDs returns the namespace that preferred labels, labels and examples share (A.3).
+func labelIDs(c *Catalog) map[string]bool {
+	ids := map[string]bool{}
+	for _, concept := range c.Concepts {
+		for _, l := range concept.PreferredLabels {
+			ids[l.ID] = true
+		}
+		for _, l := range concept.Labels {
+			ids[l.ID] = true
+			for _, e := range l.Examples {
+				ids[e.ID] = true
+			}
+		}
+	}
+	return ids
+}
+
+// newID returns the first of base, base-2, base-3 and so on that is not taken.
+// The base is the lookup key form of text with every run of characters other
+// than letters and decimal digits replaced by one "-" and the ends trimmed, or
+// "concept" if that is empty. Before the suffix, the base is cut at a rune
+// boundary, and a trailing "-" removed, so that the ID fits in 512 bytes.
+func newID(text string, taken map[string]bool) string {
+	const maxBytes = 512
+	words := strings.FieldsFunc(norm.NFC.String(cases.Fold().String(norm.NFC.String(text))), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	base := strings.Join(words, "-")
+	if base == "" {
+		base = "concept"
+	}
+	for n := 1; ; n++ {
+		id, suffix := base, ""
+		if n > 1 {
+			suffix = "-" + strconv.Itoa(n)
+		}
+		if size := maxBytes - len(suffix); len(id) > size {
+			for !utf8.RuneStart(id[size]) {
+				size--
+			}
+			id = strings.TrimSuffix(id[:size], "-")
+		}
+		if id += suffix; !taken[id] {
+			return id
+		}
+	}
 }
