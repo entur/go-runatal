@@ -7,7 +7,7 @@ Runatal never gives a definitive answer. A lookup returns the most likely meanin
 **Status:** v0.x. The API may still change before 1.0.
 
 ```sh
-go get github.com/entur/go-runatal # Go 1.27.4 or later
+go get github.com/entur/go-runatal # Go 1.27.5 or later
 ```
 
 | Package | What it does |
