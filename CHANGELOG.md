@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/entur/go-runatal/compare/v0.7.0...v0.7.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* find punctuated labels and their inflections under both rules profiles ([#39](https://github.com/entur/go-runatal/issues/39)) ([1270f8a](https://github.com/entur/go-runatal/commit/1270f8aa45d219f99c4595aba17e27aaff952a09))
+
 ## [0.7.0](https://github.com/entur/go-runatal/compare/v0.6.0...v0.7.0) (2026-12-16)
 
 
