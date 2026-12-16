@@ -44,9 +44,9 @@ rules its payload names for as long as it lives. `nfc-casefold-v1` and `tiebreak
   all-capitals term the sole fallback dictionary form is the normalised tokens joined by one U+0020. Otherwise try
   the existing ordered, bounded whole-term lemma forms. Skip a repeat of `normalizedTerm`. The first dictionary key
   with entries is `matchedForm` and supplies all the hits. If these probes miss, try the exact standard pointer on
-  `normalizedTerm`, then inflection with punctuation preserved (unless all capitals), then the compound rule below.
-  The capitals gate applies only to dictionary lookup. Phrase cues and rendering's same-word comparison use their
-  existing lemma rules.
+  `normalizedTerm`, then the shared pass with punctuation preserved (skipped here for all capitals), then the
+  compound rule below. The capitals gate applies only to dictionary lookup. Phrase cues and rendering's same-word
+  comparison use their existing lemma rules.
 . *A preferred label keeps up with tagged rivals.* Award `sender` +2 once when the query names a sender and either
   (a) the sender is in the entry's existing perspective list, or (b) the entry is `primary` and at least one hit of
   another concept satisfies (a). A hit is an entry in the set ranked for the lookup: the entries of the matched key,

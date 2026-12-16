@@ -74,10 +74,10 @@ logs or keeps mutable package state.
 ** *Rules profiles.* A.3 defines the accepted profile values. Profile selection applies independently of schema
    evolution. A change introduced through an optional schema member that older readers must enforce requires a
    new major or a required capability.
-** Readers predating the 2026-12-16 amendment can miss punctuated keys under `prototype-v1` and inflected
-   punctuated forms under both profiles, so in a mixed fleet they record misses that newer readers answer,
-   but no publisher rollout order is needed because only misses become hits and exact punctuated keys under
-   `prototype-v1` now beat same-named pointers.
+** *Amendment of 2026-12-16.* In a mixed fleet, older readers can record misses where newer readers match
+   exact punctuated keys under `prototype-v1` or inflected punctuated forms under both profiles.
+   Under `prototype-v1`, an exact punctuated key now also beats a same-named pointer, and neither change
+   requires a publisher rollout order.
 ** *Rollout of `prototype-v2`.* A reader that supports only `prototype-v1` refuses a `prototype-v2` payload with
    `ErrUnsupportedVersion`: a refresh store with a snapshot keeps serving it and reports `unsupported-version`, and a
    store without one stays unavailable. A reader that accepts `prototype-v2` without the complete profile (an
@@ -148,7 +148,7 @@ stripping: with only `PS` indexed, `PSA` is a miss, where `prototype-v1` strips 
 Under both profiles, an exact punctuated key beats a same-named standard pointer. If the initial dictionary probes
 miss, try the exact standard pointer on `normalizedTerm`. If that also misses and `normalizedTerm` differs from its
 tokens joined by one U+0020, try the dictionary with punctuation preserved ("Lemma forms"). Skip this pass for
-an all-capitals term under `prototype-v2`. In this pass both profiles skip a repeat of `normalizedTerm`.
+an all-capitals term under `prototype-v2`.
 With only `t-bane` indexed, `t-bane`, `T-bane` and `t-banen` all match `t-bane` under both profiles.
 
 *Compound head* (`prototype-v2` only). The rule runs only if every earlier probe missed. The validated

@@ -108,11 +108,8 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 	res := Result{NormalizedTerm: p.normalized, Candidates: []Candidate{}, Alternatives: []Candidate{}, Snapshot: e.meta}
 	v2 := e.meta.RulesVersion == rulesV2
 	var hits []int
-	probe := func(forms []string, skipWhole bool) {
+	probe := func(forms []string) {
 		for _, form := range forms {
-			if skipWhole && form == p.normalized {
-				continue
-			}
 			if h, ok := e.words[form]; ok {
 				res.MatchedForm, hits = form, h
 				break
@@ -120,13 +117,13 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 		}
 	}
 	if v2 {
-		probe([]string{p.normalized}, false)
+		probe([]string{p.normalized})
 	}
 	if len(hits) == 0 {
-		probe(e.dictionaryForms(&p, v2), v2)
+		probe(e.dictionaryForms(&p, v2))
 	}
 	if len(hits) == 0 && !v2 {
-		probe([]string{p.normalized}, false)
+		probe([]string{p.normalized})
 	}
 	compound := false
 	if len(hits) == 0 {
@@ -139,8 +136,9 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 			return res, nil
 		}
 		if p.normalized != strings.Join(p.termTokens, " ") && !(v2 && allCapitals(p.term)) {
-			probe(e.vocab.lemmatize(strings.Split(p.normalized, " ")), true)
-		} else if v2 {
+			probe(e.vocab.lemmatize(strings.Split(p.normalized, " ")))
+		}
+		if len(hits) == 0 && v2 {
 			res.MatchedForm, hits = e.compoundHead(&p)
 			compound = len(hits) > 0
 		}

@@ -144,18 +144,18 @@ func (v vocabulary) has(w string) bool { _, ok := v[w]; return ok }
 
 // lemmaCandidates returns known base forms of a normalised token or space-separated word, the original first
 // when known, de-duplicated in order. Only the trailing token run counts towards the minimum stem length.
-func (v vocabulary) lemmaCandidates(token string) []string {
+func (v vocabulary) lemmaCandidates(word string) []string {
 	var found []string
-	if v.has(token) {
-		found = append(found, token)
+	if v.has(word) {
+		found = append(found, word)
 	}
-	prefix := strings.TrimRightFunc(token, isTokenRune)
-	n := utf8.RuneCountInString(token[len(prefix):])
+	prefix := strings.TrimRightFunc(word, isTokenRune)
+	n := utf8.RuneCountInString(word[len(prefix):])
 	for _, s := range suffixTable() {
-		if !strings.HasSuffix(token, s.strip) || n-len(s.strip) < minLemmaStemRunes {
+		if !strings.HasSuffix(word, s.strip) || n-len(s.strip) < minLemmaStemRunes {
 			continue
 		}
-		c := token[:len(token)-len(s.strip)] + s.add
+		c := word[:len(word)-len(s.strip)] + s.add
 		if v.has(c) && !slices.Contains(found, c) {
 			found = append(found, c)
 		}
