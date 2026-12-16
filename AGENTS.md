@@ -15,6 +15,7 @@ Follow [entur/ai](https://github.com/entur/ai) ([CONVENTIONS.md](https://github.
   logging SDK. `TestImportGraph` enforces this per package and pins every `go.mod` requirement. `mcptool`'s
   `TestLibraryRules` checks its own source: direct imports from a reviewed allowlist only, and no `go` statement,
   `time.AfterFunc`, `init` or package state other than sentinel errors.
+- Only the nested `catalog` module may depend on `cloud.google.com/go/firestore` and the modules it pulls in.
 - `add_word_suggestion` stays approval-only: `Prepare` with `SaveSuggestion` (ADR 0002), or a `Handle` that only
   stages a draft for the host's approval page with `StageSuggestion` (ADR 0003); never a `Handle` that commits. Its
   review text is a safety contract: change it only with the contract and hand-written goldens.

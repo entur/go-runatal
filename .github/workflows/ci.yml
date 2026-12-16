@@ -56,6 +56,48 @@ jobs:
       - name: Test
         run: go test -race -shuffle=on -count=1 ./...
 
+  catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: catalog
+    env:
+      GOTOOLCHAIN: local
+      FIRESTORE_EMULATOR_HOST: 127.0.0.1:8787
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: catalog/go.mod
+          cache: false
+      - name: Build
+        run: go build ./...
+      - name: Vet and start the Firestore emulator
+        run: |
+          docker run --detach --name firestore-emulator --publish 127.0.0.1:8787:8787 \
+            "gcr.io/google.com/cloudsdktool/google-cloud-cli:591.0.0-emulators@sha256:112c21f8f6e04b03b393b3c34fb943a1f443e839f18c6492c364ac2e6c3ff935" \
+            gcloud emulators firestore start --host-port=0.0.0.0:8787 --database-mode=firestore-native &
+          emulator_pid=$!
+          go vet ./...
+          wait "$emulator_pid"
+          for _ in $(seq 1 60); do
+            if [ "$(curl -fsS --connect-timeout 2 --max-time 5 "http://$FIRESTORE_EMULATOR_HOST/" 2>/dev/null)" = "Ok" ]; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs firestore-emulator
+          exit 1
+      - name: Test
+        run: go test ./...
+      - name: Race
+        run: go test -race ./...
+
   test-386:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
