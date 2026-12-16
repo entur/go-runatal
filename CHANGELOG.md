@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.0](https://github.com/entur/go-runatal/compare/v0.5.1...v0.6.0) (2026-12-16)
+
+
+### Features
+
+* add the catalog module that publishes both editions from Firestore ([#29](https://github.com/entur/go-runatal/issues/29)) ([04025aa](https://github.com/entur/go-runatal/commit/04025aaf8b15689eacb25deb093663ac5444d751))
+* keep word suggestions in the catalog and publish an approval in its commit ([#34](https://github.com/entur/go-runatal/issues/34)) ([473ec46](https://github.com/entur/go-runatal/commit/473ec460ee075cac78f59a2c67e014ce8701be4a))
+
+
+### Bug Fixes
+
+* require Go 1.27.5 for its standard library security fixes ([#28](https://github.com/entur/go-runatal/issues/28)) ([fefcec5](https://github.com/entur/go-runatal/commit/fefcec5afc76454563e7c565da5e37bc163b6839))
+
 ## [0.5.1](https://github.com/entur/go-runatal/compare/v0.5.0...v0.5.1) (2026-12-10)
 
 
