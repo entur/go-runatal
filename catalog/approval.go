@@ -81,13 +81,13 @@ func (s *Suggestions) Resolve(ctx context.Context, id string, choice Choice) (Re
 
 // Approve publishes both editions and decides the proposal in one Write.
 // A retry can recognize the published addition after TTL deletes the approval.
-func (s *Suggestions) Approve(ctx context.Context, curator Owner, plan Resolution, policy int64) error {
+func (s *Suggestions) Approve(ctx context.Context, curator Owner, plan Resolution) error {
 	if !curator.valid() || !s.matches(plan.Record) {
 		return ErrStaleSuggestion
 	}
 	ctx, cancel := context.WithTimeout(ctx, decisionTimeout)
 	defer cancel()
-	_, err := Write(ctx, s.client, WriteOptions{Policy: policy}, func(_ context.Context, tx *firestore.Transaction, c *Catalog) error {
+	_, err := Write(ctx, s.client, WriteOptions{}, func(_ context.Context, tx *firestore.Transaction, c *Catalog) error {
 		d, rec, err := s.get(tx, plan.Record.ID)
 		if err != nil {
 			return err

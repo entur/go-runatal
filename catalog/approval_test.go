@@ -106,8 +106,7 @@ func TestApproval(t *testing.T) {
 	client := emulator(t)
 	s := storeFor(t, client, runatal.EditionPartner, SuggestionLimits{2, 10, 3, 3, 1, 1})
 	owner, curator := Owner{"issuer", "one", "studio"}, Owner{"issuer", "editor", "studio"}
-	opts := WriteOptions{Policy: 1}
-	if _, err := Write(ctx, client, opts, func(_ context.Context, _ *firestore.Transaction, c *Catalog) error {
+	if _, err := Write(ctx, client, WriteOptions{}, func(_ context.Context, _ *firestore.Transaction, c *Catalog) error {
 		*c = fixture()
 		return nil
 	}); err != nil {
@@ -126,10 +125,10 @@ func TestApproval(t *testing.T) {
 	if err != nil || plan.Revision != 1 || !reflect.DeepEqual(plan.Record, rec) {
 		t.Fatalf("resolve: %+v, %v", plan, err)
 	}
-	if _, err := Write(ctx, client, opts, nil); err != nil {
+	if _, err := Write(ctx, client, WriteOptions{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Approve(ctx, curator, plan, 1); !errors.Is(err, ErrStaleRevision) {
+	if err := s.Approve(ctx, curator, plan); !errors.Is(err, ErrStaleRevision) {
 		t.Fatalf("moved revision: %v", err)
 	}
 	plan, err = s.Resolve(ctx, rec.ID, choice)
@@ -137,7 +136,7 @@ func TestApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	plan.Addition.Concept.Internal = false
-	if err := s.Approve(ctx, curator, plan, 1); !errors.Is(err, ErrStaleSuggestion) {
+	if err := s.Approve(ctx, curator, plan); !errors.Is(err, ErrStaleSuggestion) {
 		t.Fatalf("changed disclosure: %v", err)
 	}
 	plan.Addition.Concept.Internal = true
@@ -148,7 +147,7 @@ func TestApproval(t *testing.T) {
 	if err := s.Reject(ctx, curator, rec); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Approve(ctx, curator, plan, 1); !errors.Is(err, ErrStaleSuggestion) {
+	if err := s.Approve(ctx, curator, plan); !errors.Is(err, ErrStaleSuggestion) {
 		t.Fatalf("approved a rejected proposal: %v", err)
 	}
 	ref := client.Collection("suggestions").Doc(rec.ID)
@@ -159,7 +158,7 @@ func TestApproval(t *testing.T) {
 	if _, err := ref.Set(ctx, d); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Approve(ctx, curator, plan, 1); !errors.Is(err, ErrStaleSuggestion) {
+	if err := s.Approve(ctx, curator, plan); !errors.Is(err, ErrStaleSuggestion) {
 		t.Fatalf("approved an expired proposal: %v", err)
 	}
 	d.ExpireAt = expiry
@@ -187,16 +186,16 @@ func TestApproval(t *testing.T) {
 		!reflect.DeepEqual(twinPlan.Addition, plan.Addition) {
 		t.Fatalf("expected distinct proposals with identical additions: %v", err)
 	}
-	if err := s.Approve(ctx, curator, plan, 1); err != nil {
+	if err := s.Approve(ctx, curator, plan); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Approve(ctx, curator, twinPlan, 1); !errors.Is(err, ErrStaleRevision) {
+	if err := s.Approve(ctx, curator, twinPlan); !errors.Is(err, ErrStaleRevision) {
 		t.Fatalf("pending twin: %v", err)
 	}
 	if row := physical(t, s, twin.ID); row.Status != pending || !slices.Equal(row.Owners, []identity{twinOwner.identity()}) {
 		t.Fatal("pending twin lost its status or owner")
 	}
-	if err := s.Approve(ctx, curator, plan, 1); err != nil {
+	if err := s.Approve(ctx, curator, plan); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	if err := s.Save(ctx, owner, rec); err != nil {
@@ -218,7 +217,7 @@ func TestApproval(t *testing.T) {
 	if _, err := ref.Delete(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Approve(ctx, curator, plan, 1); err != nil {
+	if err := s.Approve(ctx, curator, plan); err != nil {
 		t.Fatalf("retry after TTL deletion: %v", err)
 	}
 	if err := s.Withdraw(ctx, second, rival); err != nil {
@@ -227,7 +226,7 @@ func TestApproval(t *testing.T) {
 	if _, err := client.Collection("suggestions").Doc(rival.ID).Delete(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Approve(ctx, curator, unpublished, 1); !errors.Is(err, ErrStaleSuggestion) {
+	if err := s.Approve(ctx, curator, unpublished); !errors.Is(err, ErrStaleSuggestion) {
 		t.Fatalf("same ID but different addition: %v", err)
 	}
 	after, err := client.GetAll(ctx, []*firestore.DocumentRef{meta.Ref, doc.Ref, ref})
@@ -240,7 +239,7 @@ func TestApproval(t *testing.T) {
 	if err := s.Save(ctx, Owner{"issuer", "three", "workshop"}, proposal(t, s.edition, rec.Term)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Approve(ctx, curator, plan, 1); err != nil {
+	if err := s.Approve(ctx, curator, plan); err != nil {
 		t.Fatalf("retry after identical resubmission: %v", err)
 	}
 	after, err = client.GetAll(ctx, []*firestore.DocumentRef{meta.Ref, ref})
