@@ -1,6 +1,6 @@
 module github.com/entur/go-runatal/catalog
 
-go 1.27.4
+go 1.27.5
 
 require (
 	cloud.google.com/go/firestore v1.29.2
