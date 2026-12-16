@@ -782,10 +782,11 @@ in ascending `__name__` order and can use index merging.
   succeeds without writing or advancing the revision. After TTL deletion, compare the entire concept at its ID
   or the entire label or example under its confirmed parent. A match proves publication of the exact addition
   without identifying which proposal led to it. If the row is absent, an edit to the fact since approval
-  prevents a match and gives `ErrStaleSuggestion`. A retry with a matching receipt succeeds even after an
-  identical resubmission and leaves the new row pending. Without a matching receipt, a missing row gives
-  `ErrStaleSuggestion` and a moved revision on a pending proposal gives `ErrStaleRevision`. An expired, rejected
-  or mismatched proposal, ineligible target or changed addition gives `ErrStaleSuggestion`.
+  prevents a match and gives `ErrStaleSuggestion`. After an identical resubmission, a retry with a matching
+  receipt succeeds and leaves the new row pending only if its stored `at` differs from the confirmed record's
+  `at`. Otherwise a moved revision on a pending proposal gives `ErrStaleRevision`, even if another proposal
+  published the same addition. A missing row without a matching receipt, an expired, rejected or mismatched
+  proposal, an ineligible target or a changed addition gives `ErrStaleSuggestion`.
 
 == Missing words
 

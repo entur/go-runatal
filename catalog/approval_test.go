@@ -104,7 +104,7 @@ func TestExampleLabel(t *testing.T) {
 func TestApproval(t *testing.T) {
 	ctx := t.Context()
 	client := emulator(t)
-	s := storeFor(t, client, runatal.EditionPartner, SuggestionLimits{2, 10, 2, 2, 1, 1})
+	s := storeFor(t, client, runatal.EditionPartner, SuggestionLimits{2, 10, 3, 3, 1, 1})
 	owner, curator := Owner{"issuer", "one", "studio"}, Owner{"issuer", "editor", "studio"}
 	opts := WriteOptions{Policy: 1}
 	if _, err := Write(ctx, client, opts, func(_ context.Context, _ *firestore.Transaction, c *Catalog) error {
@@ -176,8 +176,25 @@ func TestApproval(t *testing.T) {
 	if err != nil || unpublished.Revision != plan.Revision || unpublished.Addition.Concept.ID != plan.Addition.Concept.ID {
 		t.Fatalf("expected two plans for the same concept ID: %v", err)
 	}
+	// Contexts distinguish the proposals but do not change a new concept.
+	twinOwner := Owner{"issuer", "four", "museum"}
+	twin := proposal(t, s.edition, rec.Term, "art")
+	if err := s.Save(ctx, twinOwner, twin); err != nil {
+		t.Fatal(err)
+	}
+	twinPlan, err := s.Resolve(ctx, twin.ID, choice)
+	if err != nil || twin.ID == rec.ID || twinPlan.Revision != plan.Revision ||
+		!reflect.DeepEqual(twinPlan.Addition, plan.Addition) {
+		t.Fatalf("expected distinct proposals with identical additions: %v", err)
+	}
 	if err := s.Approve(ctx, curator, plan, 1); err != nil {
 		t.Fatal(err)
+	}
+	if err := s.Approve(ctx, curator, twinPlan, 1); !errors.Is(err, ErrStaleRevision) {
+		t.Fatalf("pending twin: %v", err)
+	}
+	if row := physical(t, s, twin.ID); row.Status != pending || !slices.Equal(row.Owners, []identity{twinOwner.identity()}) {
+		t.Fatal("pending twin lost its status or owner")
 	}
 	if err := s.Approve(ctx, curator, plan, 1); err != nil {
 		t.Fatalf("retry: %v", err)
