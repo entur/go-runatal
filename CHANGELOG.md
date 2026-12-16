@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.7.0](https://github.com/entur/go-runatal/compare/v0.6.0...v0.7.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* **catalog:** Decode refuses documents stored under v0.1.0's base64 keys. Re-key an existing catalog before upgrading.
+
+### Features
+
+* **catalog:** use the record ID as a readable document key ([#37](https://github.com/entur/go-runatal/issues/37)) ([df10645](https://github.com/entur/go-runatal/commit/df10645f3775a24021220bde1cdcf5cb55ab624b))
+
 ## [0.6.0](https://github.com/entur/go-runatal/compare/v0.5.1...v0.6.0) (2026-12-16)
 
 
