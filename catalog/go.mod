@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	cloud.google.com/go/firestore v1.29.2
 	github.com/entur/go-runatal v0.5.1
-	google.golang.org/grpc v1.84.0
+	google.golang.org/grpc v1.85.1
 )
 
 require (
