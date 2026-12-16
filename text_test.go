@@ -84,14 +84,14 @@ func TestLemmatizeCap(t *testing.T) {
 		v[string(c)+"xa"] = struct{}{}
 		v[string(c)+"xe"] = struct{}{}
 	}
-	got := v.lemmatize("bxa cxa dxa fxa gxa")
+	got := v.lemmatize(tokens("bxa cxa dxa fxa gxa"))
 	if len(got) != maxLemmaForms {
 		t.Fatalf("%d forms", len(got))
 	}
 	if got[0] != "bxa cxa dxa fxa gxa" || got[1] != "bxa cxa dxa fxa gxe" || got[15] != "bxa cxe dxe fxe gxe" {
 		t.Fatalf("forms = %q", got)
 	}
-	if !slices.Equal(v.lemmatize("!!"), []string{""}) {
+	if !slices.Equal(v.lemmatize(tokens("!!")), []string{""}) {
 		t.Fatal("no tokens")
 	}
 }
@@ -136,23 +136,25 @@ func TestAllCapitals(t *testing.T) {
 	}
 }
 
-// TestLookupMatchingProfiles runs the same entries under both rules profiles ("Matching"). Under prototype-v1 the
-// term's lemma forms are tried; under prototype-v2 the whole key first, then for an all-capitals term only its
-// normalised tokens joined by one space, otherwise the lemma forms; under both the pointer lookup and the miss follow.
+// TestLookupMatchingProfiles runs the same entries under both rules profiles ("Matching").
 // Each expectation is derived from the suffix table and the indexed forms below.
 func TestLookupMatchingProfiles(t *testing.T) {
 	payload := func(rules string, extra ...any) obj {
 		p := withRules(testPayload(), rules)
-		p["standards"] = arr{documented("psx", "NeTEx", "PSX")} // unanchored, so a pointer
+		p["standards"] = arr{documented("psx", "NeTEx", "PSX"), documented("frame", "NeTEx", "Frame-Link")}
 		p["concepts"] = append(arr{
 			conceptWith("ps", "PS"), conceptWith("rute", "rute"), conceptWith("ps-rute", "PS rute"),
 			conceptWith("ps-lo", "PS 路"), conceptWith("as-42", "Ås 42"),
 			conceptWith("dag-rute-rare", "dag-rute"), conceptWith("dag-rute", "dag rute"),
+			conceptWith("metro", "t-bane"), conceptWith("currency", "kr."), conceptWith("mark", "!"),
+			conceptWith("line", "linje", labelOf("line-alt", "ny t/bane", nil)), conceptWith("short", "x-e"),
+			conceptWith("frame", "rammelenke", labelOf("frame-alt", "Frame-Link", nil)),
 			conceptWith("sj-compact", "ServiceJourney"), conceptWith("sj-spaced", "service journey"),
 		}, extra...)
 		return p
 	}
 	type hit struct{ form, concept string } // form "" is a miss
+	metro := hit{"t-bane", "metro"}
 	cases := []struct {
 		term   string
 		v1, v2 hit
@@ -168,6 +170,22 @@ func TestLookupMatchingProfiles(t *testing.T) {
 		{"A\u030aS-42", hit{"ås 42", "as-42"}, hit{"ås 42", "as-42"}},               // v2: the joined normalised tokens
 		{"dag-rute", hit{"dag rute", "dag-rute"}, hit{"dag-rute", "dag-rute-rare"}}, // v2: the exact whole key wins
 		{"dag rute", hit{"dag rute", "dag-rute"}, hit{"dag rute", "dag-rute"}},
+		{"t-bane", metro, metro},
+		{"t-banen", metro, metro},
+		{"T-bane", metro, metro},
+		{"T-BANEN", metro, hit{}}, // v2 never inflects all capitals
+		{"T-BANE", metro, metro},
+		{"t bane", hit{}, hit{}},
+		{"t/bane", hit{}, hit{}},
+		{"t\u2011bane", hit{}, hit{}}, // non-breaking hyphen
+		{"t-bane.", hit{}, hit{}},
+		{"kr.", hit{"kr.", "currency"}, hit{"kr.", "currency"}},
+		{"!", hit{"!", "mark"}, hit{"!", "mark"}},
+		{"kr", hit{}, hit{}},
+		{"?", hit{}, hit{}},
+		{"ny t/banen", hit{"ny t/bane", "line"}, hit{"ny t/bane", "line"}},
+		{"x-a", hit{}, hit{}},                                                  // x- cannot supply the two stem runes
+		{"Frame-Link", hit{"frame-link", "frame"}, hit{"frame-link", "frame"}}, // exact label beats pointer
 		{"ServiceJourneys", hit{"servicejourney", "sj-compact"}, hit{"servicejourney", "sj-compact"}}, // s stripped
 		{"service journeys", hit{"service journey", "sj-spaced"}, hit{"service journey", "sj-spaced"}},
 	}
@@ -178,24 +196,43 @@ func TestLookupMatchingProfiles(t *testing.T) {
 			if rules == "prototype-v2" {
 				want = tc.v2
 			}
-			res, err := e.Lookup(Query{Term: tc.term})
+			q := Query{Term: tc.term}
+			res, err := e.Lookup(q)
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := hit{form: res.MatchedForm}
-			if len(res.Candidates) > 0 {
-				got.concept = res.Candidates[0].ConceptID
+			var wantIDs []string
+			if want.form != "" {
+				wantIDs = []string{want.concept}
 			}
-			if got != want || res.Missing != (want.form == "") || res.StandardPointers != nil {
-				t.Errorf("%s %q: %+v, missing %v; want %+v", rules, tc.term, got, res.Missing, want)
+			if res.MatchedForm != want.form || !slices.Equal(ids(res.Candidates), wantIDs) || len(res.Alternatives) != 0 ||
+				res.Ambiguous || res.Missing != (want.form == "") || res.StandardPointers != nil {
+				t.Errorf("%s %q: %+v; want %+v", rules, tc.term, res, want)
+				continue
+			}
+			if want == metro {
+				c := res.Candidates[0]
+				_, recorded := NewMiss(q, res, time.Time{})
+				if recorded || res.NormalizedTerm != strings.ToLower(tc.term) ||
+					c.Confidence != (Confidence{ConfidenceMedium, BasisSoleReferent, 0}) ||
+					len(c.Labels) != 1 || !c.Labels[0].Matched || c.Labels[0].Form != metro.form {
+					t.Errorf("%s %q: NewMiss %v, %+v; want a whole-term metro hit", rules, tc.term, recorded, res)
+				}
 			}
 		}
-		// The pointer lookup and the miss follow the dictionary probes.
-		res, err := e.Lookup(Query{Term: "PSX"})
-		if err != nil || res.Missing || res.MatchedForm != "psx" || len(res.StandardPointers) != 1 || len(res.Candidates) != 0 {
-			t.Errorf("%s PSX: %v, %+v; want a pointer", rules, err, res)
+		// Pointers precede inflection with punctuation preserved.
+		p := payload(rules)
+		addStandards(p, documented("rail", "NeTEx", "T-banen"))
+		withPointers := mustLoadMinor1(t, p)
+		for _, tc := range []struct{ term, name string }{{"PSX", "PSX"}, {"t-banen", "T-banen"}} {
+			res, err := withPointers.Lookup(Query{Term: tc.term})
+			if err != nil || res.Missing || res.Ambiguous || res.MatchedForm != strings.ToLower(tc.term) ||
+				len(res.Candidates)+len(res.Alternatives) != 0 || len(res.StandardPointers) != 1 ||
+				res.StandardPointers[0].Standard.Name != tc.name {
+				t.Errorf("%s %q: %v, %+v; want pointer %q", rules, tc.term, err, res, tc.name)
+			}
 		}
-		res, err = e.Lookup(Query{Term: "QQQ"})
+		res, err := e.Lookup(Query{Term: "QQQ"})
 		if err != nil || !res.Missing || res.MatchedForm != "" {
 			t.Errorf("%s QQQ: %v, %+v; want a miss", rules, err, res)
 		}

@@ -91,10 +91,10 @@ type sense struct {
 
 // Lookup suggests the meanings of q.Term. It returns ErrInvalidInput for a query that breaks the input rules.
 //
-// When no dictionary form of the term has entries, the normalised whole term is compared with the names of the
-// documented standard classes no concept anchors strongly; a hit returns them as StandardPointers. Under prototype-v2
-// an unknown compound whose parts are both known then gives the meanings of its last part, each with confidence low
-// and basis compound-head. Otherwise the term is missing.
+// Lookup tries the whole key after the token forms under prototype-v1 and before them under prototype-v2.
+// If both miss, it tries exact StandardPointers, then inflection with punctuation preserved. Under prototype-v2
+// an unknown compound whose parts are both known can then give the meanings of its last part, each with
+// confidence low and basis compound-head. Otherwise the term is missing.
 //
 // Scoring (the snapshot's rules profile): the first dictionary form found in the index selects the entries; each
 // entry is scored by status, sender, context, example cue and same-domain cue; the best entry per concept wins (first
@@ -108,21 +108,25 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 	res := Result{NormalizedTerm: p.normalized, Candidates: []Candidate{}, Alternatives: []Candidate{}, Snapshot: e.meta}
 	v2 := e.meta.RulesVersion == rulesV2
 	var hits []int
-	if v2 {
-		if hits = e.words[p.normalized]; len(hits) > 0 {
-			res.MatchedForm = p.normalized
-		}
-	}
-	if len(hits) == 0 {
-		for _, form := range e.dictionaryForms(&p, v2) {
-			if v2 && form == p.normalized {
-				continue // probed above
+	probe := func(forms []string, skipWhole bool) {
+		for _, form := range forms {
+			if skipWhole && form == p.normalized {
+				continue
 			}
 			if h, ok := e.words[form]; ok {
 				res.MatchedForm, hits = form, h
 				break
 			}
 		}
+	}
+	if v2 {
+		probe([]string{p.normalized}, false)
+	}
+	if len(hits) == 0 {
+		probe(e.dictionaryForms(&p, v2), v2)
+	}
+	if len(hits) == 0 && !v2 {
+		probe([]string{p.normalized}, false)
 	}
 	compound := false
 	if len(hits) == 0 {
@@ -134,14 +138,16 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 			}
 			return res, nil
 		}
-		if v2 {
+		if p.normalized != strings.Join(p.termTokens, " ") && !(v2 && allCapitals(p.term)) {
+			probe(e.vocab.lemmatize(strings.Split(p.normalized, " ")), true)
+		} else if v2 {
 			res.MatchedForm, hits = e.compoundHead(&p)
+			compound = len(hits) > 0
 		}
 		if len(hits) == 0 {
 			res.Missing = true
 			return res, nil
 		}
-		compound = true
 	}
 	ranked, cues := e.rank(&p, hits, v2)
 	ambiguous := len(ranked) > 1 && ranked[0].score-ranked[1].score < ambiguityGap
@@ -170,14 +176,13 @@ func (e *Engine) Lookup(q Query) (Result, error) {
 	return res, nil
 }
 
-// dictionaryForms returns the term's lemma-based dictionary forms in order ("Matching"): for an all-capitals term
-// under prototype-v2 only its normalised tokens joined by one space, otherwise the whole-term lemma forms. Under
-// prototype-v2 Lookup probes the whole key before these.
+// dictionaryForms returns the initial token forms ("Matching"). An all-capitals term under prototype-v2
+// gets only its joined tokens. Lookup handles the whole key and the later pass that preserves punctuation.
 func (e *Engine) dictionaryForms(p *preparedQuery, v2 bool) []string {
 	if v2 && allCapitals(p.term) {
 		return []string{strings.Join(p.termTokens, " ")}
 	}
-	return e.vocab.lemmatize(p.term)
+	return e.vocab.lemmatize(p.termTokens)
 }
 
 // compoundHead returns the head of an unknown compound and its eligible entries, or "" and nil ("Matching",

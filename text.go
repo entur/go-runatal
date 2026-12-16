@@ -142,14 +142,15 @@ type vocabulary map[string]struct{}
 
 func (v vocabulary) has(w string) bool { _, ok := v[w]; return ok }
 
-// lemmaCandidates returns the base forms of a normalised token that are in the vocabulary, the token itself first
-// when known, de-duplicated in order. Only known forms are accepted.
+// lemmaCandidates returns known base forms of a normalised token or space-separated word, the original first
+// when known, de-duplicated in order. Only the trailing token run counts towards the minimum stem length.
 func (v vocabulary) lemmaCandidates(token string) []string {
 	var found []string
 	if v.has(token) {
 		found = append(found, token)
 	}
-	n := utf8.RuneCountInString(token)
+	prefix := strings.TrimRightFunc(token, isTokenRune)
+	n := utf8.RuneCountInString(token[len(prefix):])
 	for _, s := range suffixTable() {
 		if !strings.HasSuffix(token, s.strip) || n-len(s.strip) < minLemmaStemRunes {
 			continue
@@ -162,12 +163,12 @@ func (v vocabulary) lemmaCandidates(token string) []string {
 	return found
 }
 
-// lemmatize returns the whole-term lookup forms of text in reference order: for each token its vocabulary
-// candidates (or the token itself when none is known), combined left to right, keeping at most maxLemmaForms
-// combinations after each token. The full Cartesian product is never built.
-func (v vocabulary) lemmatize(text string) []string {
+// lemmatize combines the candidates of normalised tokens or space-separated words from left to right,
+// using the word itself when no candidate is known. It keeps the first maxLemmaForms combinations after
+// each word without building the full Cartesian product.
+func (v vocabulary) lemmatize(words []string) []string {
 	forms := []string{""}
-	for _, t := range tokens(text) {
+	for _, t := range words {
 		options := v.lemmaCandidates(t)
 		if len(options) == 0 {
 			options = []string{t}
@@ -207,8 +208,8 @@ func allCapitals(s string) bool {
 
 // sameWord reports whether a and b share a lemmatised form (the render-time "same word" test).
 func (v vocabulary) sameWord(a, b string) bool {
-	fa := v.lemmatize(a)
-	for _, f := range v.lemmatize(b) {
+	fa := v.lemmatize(tokens(a))
+	for _, f := range v.lemmatize(tokens(b)) {
 		if slices.Contains(fa, f) {
 			return true
 		}

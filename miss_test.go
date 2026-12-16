@@ -123,8 +123,8 @@ func TestNewMissRecipient(t *testing.T) {
 	}
 }
 
-// TestStandardPointers covers the pointer lookup ("Engine and scoring", "Matching"): only when no whole-term lemma
-// form has entries, the normalised whole term is compared with the names of documented bundles that no concept
+// TestStandardPointers covers the pointer lookup ("Matching"). When the initial dictionary probes miss,
+// Lookup compares the normalised whole term with the names of documented bundles that no concept
 // anchors with exact or close. A hit is no miss and lists every such bundle by scheme, then IRI, with its own
 // sources ordered by ID.
 func TestStandardPointers(t *testing.T) {
@@ -193,9 +193,8 @@ func TestStandardPointers(t *testing.T) {
 	}
 }
 
-// TestStandardPointerNeedsWeakAnchor: a documented bundle that a concept anchors with exact or close is not a
-// pointer, even when its punctuated name ("Frame-Link") is tokenised by the dictionary lookup and so misses there; a
-// broad, narrow or related anchor leaves it a pointer.
+// TestStandardPointerNeedsWeakAnchor: an exact or close anchor supplies the derived entry for the punctuated
+// name. A broad, narrow or related anchor leaves it a pointer.
 func TestStandardPointerNeedsWeakAnchor(t *testing.T) {
 	for kind, pointer := range map[string]bool{"exact": false, "close": false, "broad": true, "narrow": true, "related": true} {
 		p := testPayload()
@@ -204,8 +203,16 @@ func TestStandardPointerNeedsWeakAnchor(t *testing.T) {
 			"renderingMode": "preferredTerm", "preferredLabels": arr{obj{"id": "fl-nb", "form": "rammelenke", "language": "nb"}},
 			"anchors": arr{obj{"standardID": "frame", "kind": kind}}})
 		res, err := mustLoadMinor1(t, p).Lookup(Query{Term: "Frame-Link"})
-		if err != nil || res.Missing == pointer || (len(res.StandardPointers) == 1) != pointer || len(res.Candidates) != 0 {
-			t.Errorf("%s anchor: %v, %+v; want pointer %v", kind, err, res, pointer)
+		switch {
+		case err != nil || res.Missing || res.Ambiguous || res.MatchedForm != "frame-link" || len(res.Alternatives) != 0:
+			t.Errorf("%s anchor: %v, %+v; want frame-link", kind, err, res)
+		case pointer:
+			if len(res.Candidates) != 0 || len(res.StandardPointers) != 1 || res.StandardPointers[0].Standard.Name != "Frame-Link" {
+				t.Errorf("%s anchor: %+v; want a pointer", kind, res)
+			}
+		case res.StandardPointers != nil || !slices.Equal(ids(res.Candidates), []string{"frame-link"}) ||
+			len(res.Candidates[0].Labels) == 0 || res.Candidates[0].Labels[0].Status != "standard":
+			t.Errorf("%s anchor: %+v; want the derived entry", kind, res)
 		}
 	}
 }
