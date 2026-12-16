@@ -34,7 +34,7 @@ func TestAddProposal(t *testing.T) {
 	label := Label{ID: "label-r10", Form: "azure", Language: new("nb"), Kind: "alternative",
 		Contexts: []string{"art"}, SourceIDs: SourceIDs{"index"}}
 	visible := project(c, true).Concepts[0].Labels
-	if err != nil || !reflect.DeepEqual(a, Addition{ConceptID: "blue", Label: &label}) ||
+	if err != nil || !reflect.DeepEqual(a, Addition{ConceptID: "blue", Label: &label}) || !a.present(&c) ||
 		!reflect.DeepEqual(visible[len(visible)-1], label) {
 		t.Fatalf("alternative label: %+v, %v", a.Label, err)
 	}
@@ -94,7 +94,7 @@ func TestExampleLabel(t *testing.T) {
 	a, err := addProposal(&c, rec, choice, 1)
 	want := Example{ID: "example-r2", Text: "Clear sky", Internal: true, SourceIDs: SourceIDs{"index"}}
 	labels := c.Concepts[0].Labels
-	if err != nil || !reflect.DeepEqual(a, Addition{ConceptID: "blue", LabelID: "sky", Example: &want}) ||
+	if err != nil || !reflect.DeepEqual(a, Addition{ConceptID: "blue", LabelID: "sky", Example: &want}) || !a.present(&c) ||
 		len(labels[0].Examples) != 0 || !reflect.DeepEqual(labels[1].Examples[2], want) ||
 		len(project(c, true).Concepts[0].Labels[0].Examples) != 1 {
 		t.Fatalf("wrong example or visibility: %+v, %v", a, err)
@@ -132,6 +132,7 @@ func TestApproval(t *testing.T) {
 	if err := s.Approve(ctx, curator, plan, 1); !errors.Is(err, ErrStaleRevision) {
 		t.Fatalf("moved revision: %v", err)
 	}
+	unpublished := plan
 	plan, err = s.Resolve(ctx, rec.ID, choice)
 	if err != nil {
 		t.Fatal(err)
@@ -191,7 +192,17 @@ func TestApproval(t *testing.T) {
 	if _, err := ref.Delete(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Approve(ctx, curator, plan, 1); !errors.Is(err, ErrStaleSuggestion) {
-		t.Fatalf("missing receipt: %v", err)
+	if err := s.Approve(ctx, curator, plan, 1); err != nil {
+		t.Fatalf("retry after TTL deletion: %v", err)
+	}
+	after, err := client.GetAll(ctx, []*firestore.DocumentRef{meta.Ref, doc.Ref, ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after[0].UpdateTime.Equal(meta.UpdateTime) || !after[1].UpdateTime.Equal(doc.UpdateTime) || after[2].Exists() {
+		t.Fatal("retry changed metadata, concept or suggestion")
+	}
+	if err := s.Approve(ctx, curator, unpublished, 1); !errors.Is(err, ErrStaleSuggestion) {
+		t.Fatalf("absent suggestion and addition: %v", err)
 	}
 }

@@ -177,6 +177,14 @@ func TestEditionAndCursor(t *testing.T) {
 	if rows, _, err := s.List(ctx, pending, Owner{}, "", 3); err != nil || len(rows) != 2 {
 		t.Fatalf("expired record affected list: %v, %v", rows, err)
 	}
+	d.ExpireAt = rec.At.Add(retention)
+	if _, err := ref.Set(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	rows, _, err := s.List(ctx, pending, Owner{}, "", 3)
+	if err != nil || len(rows) != 2 || rows[0].Record.ID != ids[1] || rows[1].Record.ID != ids[2] {
+		t.Fatalf("corrupt live record affected list: %v, %v", rows, err)
+	}
 }
 
 func TestAdmission(t *testing.T) {
@@ -223,6 +231,14 @@ func TestAdmission(t *testing.T) {
 	d := physical(t, s, second.ID)
 	if len(d.Events) != 1 || d.Events[0].Actor != b.identity() {
 		t.Fatalf("replacement kept earlier history: %+v", d)
+	}
+	older := second
+	older.At = time.Now().Add(-retention)
+	if err := s.Withdraw(ctx, b, older); err != nil {
+		t.Fatalf("withdraw replacement with older canonical copy: %v", err)
+	}
+	if physical(t, s, second.ID).ExpireAt.After(time.Now()) {
+		t.Fatal("replacement still open after last withdrawal")
 	}
 }
 

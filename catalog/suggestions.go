@@ -66,6 +66,7 @@ type Suggestions struct {
 }
 
 // NewSuggestions binds the store to edition. The host owns client and supplies a dedicated quota key.
+// The host must provide Europe/Oslo time zone data, for example by importing time/tzdata.
 func NewSuggestions(client *firestore.Client, edition runatal.Edition, key []byte, limits SuggestionLimits) (*Suggestions, error) {
 	if edition != runatal.EditionInternal && edition != runatal.EditionPartner {
 		return nil, runatal.ErrEditionMismatch
@@ -355,7 +356,7 @@ func (s *Suggestions) List(ctx context.Context, view string, owner Owner, after 
 		}
 		d, rec, err := s.decode(snap, true)
 		if err != nil {
-			return nil, "", err
+			continue
 		}
 		switch {
 		case after != "" && rec.ID != after:
@@ -382,8 +383,6 @@ func (s *Suggestions) Reject(ctx context.Context, curator Owner, rec runatal.Sug
 }
 
 func (s *Suggestions) decide(ctx context.Context, actor Owner, rec runatal.Suggestion, action string) error {
-	ctx, cancel := context.WithDeadline(ctx, rec.At.Add(retention))
-	defer cancel()
 	return s.update(ctx, rec, func(_ context.Context, _ *firestore.Transaction, d *suggestionDoc) error {
 		return s.finish(d, actor, action)
 	})

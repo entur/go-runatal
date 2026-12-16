@@ -33,9 +33,10 @@ for interoperability. Everything else states what the library does. Code comment
 changes this document in the same change as the code.
 
 The root and `refresh` packages depend only on the standard library and `golang.org/x/text`. `mcptool` adds go-mcpkit
-(v0.7.0 or later) and the modules it pulls in, and never imports `refresh`. The separate `catalog` module adds
-Firestore (`cloud.google.com/go/firestore`) and gRPC (`google.golang.org/grpc`). No package starts goroutines
-of its own, reads the environment, logs or keeps mutable package state.
+(v0.7.0 or later) and the modules it pulls in, and never imports `refresh`. The separate `catalog` module depends
+on Firestore (`cloud.google.com/go/firestore`), gRPC (`google.golang.org/grpc`), `google.golang.org/api/iterator`
+and `mcptool` (go-mcpkit and the MCP SDK). No package starts goroutines of its own, reads the environment,
+logs or keeps mutable package state.
 
 == Snapshot contract
 
@@ -729,9 +730,10 @@ in "Missing words", including `edition`. Both `at` and `expireAt` are timestamps
 
 === Suggestions
 
-`NewSuggestions` binds one client to one edition, a dedicated quota key and host-supplied limits. The host
-authorizes every call and supplies the verified, normalized issuer and subject in `Owner`. Only quota charging
-uses its organisation. The store scopes point reads, queries, counts and cursors to the edition before ordering
+`NewSuggestions` binds one client to one edition, a dedicated quota key and host-supplied limits. The host must
+provide time zone data for `Europe/Oslo`, for example by importing `time/tzdata`. The host authorizes every
+call and supplies the verified, normalized issuer and subject in `Owner`. Only quota charging uses its
+organisation. The store scopes point reads, queries, counts and cursors to the edition before ordering
 or limiting results. It checks the stored edition, record edition, document key and recomputed proposal ID.
 
 `suggestions/<ws1_…>` holds the indexed `edition`, the first accepted `record` as a JSON string, `status`
@@ -741,21 +743,33 @@ rows expire 60 days after the first record's `at`, even on reopening. Expired ro
 physical cap, the collision check before replacement and recognition of a retained approval on retry.
 An imported pending row can have a history and no open owners.
 
+Enable TTL on `expireAt` in each of `suggestions`, `suggestionAdmission` and `suggestionQuotas`.
+Provision these collection-scope composite indexes on `suggestions` with ascending scalar fields.
+
+* The active count filters on `edition ==`, `status ==` and `expireAt >`.
+* `mine` filters on `edition ==`, `owners array-contains` and `status ==`, ordered by `__name__` ascending.
+
+Keep the single-field indexes on `edition` and `status`. The physical count filters on `edition` alone.
+Point reads also match `__name__`. The `pending` and `rejected` lists filter on `edition ==` and `status ==`
+in ascending `__name__` order and can use index merging.
+
 * `Save` implements "The sink" with the caller supplied separately. It compares canonical bytes before replacing
   even an expired row. An open owner's retry or a retained approval succeeds without charge. A new submission
   creates a row, joins a pending one or reopens a rejected one. It must fit the owner and event limits and
   leave room for one withdrawal per allowed owner and a decision. A proven refusal, including a collision,
-  wrong edition or exceeded limit, returns `mcptool.ErrSuggestionNotSaved`.
+  wrong edition or exceeded limit, returns `mcptool.ErrSuggestionNotSaved` unless an earlier attempt reached
+  commit, in which case `Save` returns `ErrCommitUnknown`.
 * A transaction adding a pending row reads `suggestionAdmission/<edition>` before counting live pending rows
   and, on creation, physical rows by aggregation. It writes the lock with a 60-day expiry. Each new submission
   charges both daily counters in `suggestionQuotas` in the same transaction. Keys use HMAC-SHA256 over the
   edition, Oslo calendar day and either the issuer and subject or the organisation. The decision day stays
   fixed across retries. Each counter holds `count` and `expireAt` at midnight ending the following day.
-* `List` returns only record and status, in ID order. `mine` selects the caller's open submissions. Curators
-  can list `pending` or `rejected`. A full page returns its last ID. A cursor must be a live, valid `ws1_`
-  ID in that view. Other views and invalid cursors are refused.
+* `List` skips malformed rows and returns only record and status, in ID order. Point reads remain strict.
+  `mine` selects the caller's open submissions. Curators can list `pending` or `rejected`. A full page returns
+  its last ID. A cursor must be a live, valid `ws1_` ID in that view. Other views and invalid cursors are refused.
 * `Withdraw` removes the caller's open submission and expires the row immediately on the last withdrawal.
-  `Reject` closes a pending row and clears its owners. Both recheck the canonical proposal and append an event.
+  `Reject` closes a pending row and clears its owners. Both check the stored row's expiry, recheck the canonical
+  proposal and append an event.
 * `Resolve` returns a pending proposal, the curator's choice, the exact `Addition` and the current revision.
   A term or sense creates a concept in the chosen scheme with the term as preferred label and the meaning as
   definition in the record's language. With a concept ID it adds an alternative label with the proposed contexts.
@@ -765,8 +779,11 @@ An imported pending row can have a history and no open owners.
   The `withheld` marker cannot serve as evidence.
 * The host confirms the action, canonical proposal, addition and revision. `Approve` rechecks them in `Write`
   and atomically publishes the edit, records approval, clears owners and expires the row. A retained approval
-  succeeds without writing or advancing the revision. A moved revision gives `ErrStaleRevision`. A missing,
-  expired, rejected or mismatched proposal, ineligible target or changed addition gives `ErrStaleSuggestion`.
+  succeeds without writing or advancing the revision. After TTL deletion the exact published addition also
+  proves success. Match the concept by ID or the label or example under its confirmed parent. If both the row
+  and the exact addition are absent, return `ErrStaleSuggestion`.
+  For a pending proposal a moved revision gives `ErrStaleRevision`. An expired, rejected or mismatched proposal,
+  ineligible target or changed addition gives `ErrStaleSuggestion`.
 
 == Missing words
 

@@ -77,7 +77,7 @@ func (s *Suggestions) Resolve(ctx context.Context, id string, choice Choice) (Re
 }
 
 // Approve publishes both editions and decides the proposal in one Write.
-// A retained approval is a receipt, even though it is due for TTL deletion.
+// A retry can recognize the published addition after TTL deletes the approval.
 func (s *Suggestions) Approve(ctx context.Context, curator Owner, plan Resolution, policy int64) error {
 	if !curator.valid() || !s.matches(plan.Record) {
 		return ErrStaleSuggestion
@@ -89,7 +89,15 @@ func (s *Suggestions) Approve(ctx context.Context, curator Owner, plan Resolutio
 		if err != nil {
 			return err
 		}
-		if d == nil || !bytes.Equal(rec.Canonical(), plan.Record.Canonical()) {
+		if d == nil {
+			// New IDs embed plan.Revision + 1. Only one commit can move R to R+1,
+			// so the exact addition is a receipt even after TTL deletes the row.
+			if plan.Addition.present(c) {
+				return errReceived
+			}
+			return ErrStaleSuggestion
+		}
+		if !bytes.Equal(rec.Canonical(), plan.Record.Canonical()) {
 			return ErrStaleSuggestion
 		}
 		if d.Status == approved {
@@ -117,6 +125,23 @@ func (s *Suggestions) Approve(ctx context.Context, curator Owner, plan Resolutio
 		return nil
 	}
 	return err
+}
+
+func (a Addition) present(c *Catalog) bool {
+	if a.Concept != nil {
+		return reflect.DeepEqual(find(c.Concepts, a.Concept.ID), a.Concept)
+	}
+	parent := find(c.Concepts, a.ConceptID)
+	if parent == nil {
+		return false
+	}
+	if a.Label != nil {
+		return slices.ContainsFunc(parent.Labels, func(l Label) bool { return reflect.DeepEqual(l, *a.Label) })
+	}
+	i := slices.IndexFunc(parent.Labels, func(l Label) bool { return l.ID == a.LabelID })
+	return a.Example != nil && i >= 0 && slices.ContainsFunc(parent.Labels[i].Examples, func(e Example) bool {
+		return reflect.DeepEqual(e, *a.Example)
+	})
 }
 
 func find[T row](rows []T, id string) *T {
