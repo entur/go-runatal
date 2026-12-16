@@ -273,17 +273,20 @@ func labelIDs(c *Catalog) map[string]bool {
 	return ids
 }
 
-// newID returns the first of base, base-2, base-3 and so on that is neither
-// empty nor taken. The base is the lookup key form of text with every run of
-// characters other than letters and decimal digits replaced by one "-" and the
-// ends trimmed. Before the suffix, the base is cut at a rune boundary, and a
-// trailing "-" removed, so that the ID fits in 512 bytes.
+// newID returns the first of base, base-2, base-3 and so on that is not taken.
+// The base is the lookup key form of text with every run of characters other
+// than letters and decimal digits replaced by one "-" and the ends trimmed, or
+// "concept" if that is empty. Before the suffix, the base is cut at a rune
+// boundary, and a trailing "-" removed, so that the ID fits in 512 bytes.
 func newID(text string, taken map[string]bool) string {
 	const maxBytes = 512
 	words := strings.FieldsFunc(norm.NFC.String(cases.Fold().String(norm.NFC.String(text))), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	})
 	base := strings.Join(words, "-")
+	if base == "" {
+		base = "concept"
+	}
 	for n := 1; ; n++ {
 		id, suffix := base, ""
 		if n > 1 {
@@ -295,7 +298,7 @@ func newID(text string, taken map[string]bool) string {
 			}
 			id = strings.TrimSuffix(id[:size], "-")
 		}
-		if id += suffix; id != "" && !taken[id] {
+		if id += suffix; !taken[id] {
 			return id
 		}
 	}

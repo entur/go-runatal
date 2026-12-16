@@ -795,10 +795,11 @@ in ascending `__name__` order and can use index merging.
   resolving again at the same revision gives the same `Addition`. The _slug_ of a text is its lookup key form
   ("Normalisation") with every run of characters other than Unicode letters (L) and decimal digits (Nd) replaced
   by one `-`, and without a leading or trailing `-`. Each new ID is the first of `base`, `base-2`, `base-3` and so
-  on that is nonempty and unused in its namespace of the full catalog. Before the suffix, the base is cut at a
-  rune boundary, and a trailing `-` removed, so that the ID fits in 512 bytes. Each base is a slug:
+  on that is unused in its namespace of the full catalog. Before the suffix, the base is cut at a rune boundary,
+  and a trailing `-` removed, so that the ID fits in 512 bytes. Each base is a slug, or `concept` if the slug is
+  empty, so every new ID starts with a letter or digit:
 ** a new concept: of the term, among concept IDs. `Check-in/check-out` gives `check-in-check-out`, `Blåbær` gives
-   `blåbær`, and a term without a letter or decimal digit starts at `-2`;
+   `blåbær`, and a term without a letter or decimal digit gives `concept`, `concept-2` and so on;
 ** its preferred label: of the concept ID, a space and the language, such as `check-in-check-out-nb`, among the
    IDs that preferred labels, labels and examples share (A.3);
 ** an alternative label: of the concept ID, a space and the term, in that shared namespace. Concept `blue` and

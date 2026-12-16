@@ -77,8 +77,8 @@ func TestNewID(t *testing.T) {
 		{"azure", []string{"azure"}, "azure-2"},
 		{"azure", []string{"azure", "azure-2", "azure-4"}, "azure-3"},
 		{"azure", []string{"azure-2"}, "azure"},
-		{"?!", nil, "-2"},
-		{"_", []string{"-2"}, "-3"},
+		{"?!", nil, "concept"},
+		{"_", []string{"concept"}, "concept-2"},
 		{a511 + "a", nil, a511 + "a"},                                         // 512 bytes fit
 		{a511 + "aa", nil, a511 + "a"},                                        // 513 bytes are cut to 512
 		{a511 + "a", []string{a511 + "a"}, a511[1:] + "-2"},                   // 510 bytes and the suffix
