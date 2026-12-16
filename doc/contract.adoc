@@ -74,6 +74,10 @@ logs or keeps mutable package state.
 ** *Rules profiles.* A.3 defines the accepted profile values. Profile selection applies independently of schema
    evolution. A change introduced through an optional schema member that older readers must enforce requires a
    new major or a required capability.
+** *Amendment of 2026-12-16.* In a mixed fleet, older readers can record misses where newer readers match
+   exact punctuated keys under `prototype-v1` or inflected punctuated forms under both profiles.
+   Under `prototype-v1`, an exact punctuated key now also beats a same-named pointer, and neither change
+   requires a publisher rollout order.
 ** *Rollout of `prototype-v2`.* A reader that supports only `prototype-v1` refuses a `prototype-v2` payload with
    `ErrUnsupportedVersion`: a refresh store with a snapshot keeps serving it and reports `unsupported-version`, and a
    store without one stays unavailable. A reader that accepts `prototype-v2` without the complete profile (an
@@ -123,27 +127,31 @@ Under `prototype-v2`, a perspective-scoped `preferred` entry then scores as `adm
 
 === Matching
 
-The snapshot's `rulesVersion` sets the order of the dictionary probes. The first dictionary key with lookup entries
-(A.5) is the `matchedForm`, and its entries are the hits. The compound rule below is the one exception: it selects its
-key and entries by its own split and eligibility rules.
+The snapshot's `rulesVersion` sets the order of the initial dictionary probes. The first key with lookup entries
+(A.5) is `matchedForm`, and its entries are the hits. The compound rule below selects its key and eligible entries
+by its own split rules.
 
-* `prototype-v1`: the term is expanded into whole-term lemma forms in order ("Lemma forms").
-* `prototype-v2`: validate the query and first probe the dictionary with `normalizedTerm`. On a miss, test the original
+* `prototype-v1` tries the whole-term lemma forms in order ("Lemma forms"). If all miss, probe
+  `normalizedTerm` exactly.
+* `prototype-v2` first probes the dictionary with `normalizedTerm`. On a miss, test the original
   `Query.Term` before NFC and case folding. A term is all capitals when it contains at least one Unicode letter (`L`)
   and every letter is in category `Lu`. Ignore nonletters, including digits, marks, spaces and punctuation. Titlecase
   and uncased letters fail the test. For an all-capitals term the sole fallback dictionary form is the normalised
   tokens joined by one U+0020. Otherwise try the existing ordered, bounded whole-term lemma forms. Skip a repeat of
-  `normalizedTerm`. The first dictionary key with entries is `matchedForm` and supplies all the hits. If all
-  dictionary probes miss, try the existing standard-pointer lookup on `normalizedTerm`. After a miss on that probe,
-  try the compound rule below before returning a miss. The capitals gate applies only to dictionary lookup. Phrase cues
+  `normalizedTerm`. The capitals gate applies only to dictionary lookup. Phrase cues
   and rendering's same-word comparison use their existing lemma rules.
 +
 The whole key comes first, so an exact punctuated entry (`dag-rute`) wins over the tokenised form (`dag rute`), and an
 all-capitals query can match the whole key, the joined normalised tokens or an exact standard pointer without suffix
 stripping: with only `PS` indexed, `PSA` is a miss, where `prototype-v1` strips `a` and matches `ps`.
 
-*Compound head* (`prototype-v2` only). The rule runs only after every dictionary probe and the standard-pointer probe
-have missed, so a whole-key, joined-token or lemma hit and an exact standard pointer always win over it. The validated
+Under both profiles, an exact punctuated key beats a same-named standard pointer. If the initial dictionary probes
+miss, try the exact standard pointer on `normalizedTerm`. If that also misses and `normalizedTerm` differs from its
+tokens joined by one U+0020, try the dictionary with punctuation preserved ("Lemma forms"). Skip this pass for
+an all-capitals term under `prototype-v2`.
+With only `t-bane` indexed, `t-bane`, `T-bane` and `t-banen` all match `t-bane` under both profiles.
+
+*Compound head* (`prototype-v2` only). The rule runs only if every earlier probe missed. The validated
 `normalizedTerm` must equal its sole token, and every rune in the key must be a Unicode letter; spaces, punctuation,
 hyphens, digits and standalone combining marks prevent the rule. Apply the all-capitals test to the original
 `Query.Term` and skip the rule on an all-capitals input.
@@ -173,16 +181,15 @@ The split is evidence of form only. A word that is not a compound but is spelled
 `mat` and `ros` indexed, `matros` (a sailor) gives the meaning of `ros` (praise), `low` and `compound-head`. A compound
 whose modifier is unknown stays a miss.
 
-*Standard pointers.* Pointers follow the whole-term dictionary probes and precede the compound probe: only when no
-whole-term dictionary probe has entries, the engine compares the term's normalised whole form (`normalizedTerm`) with
-the normalised `name` of every *eligible* standard bundle: one with a `name` and a `documentation` link (A.3) that no
-concept in the snapshot anchors with `exact` or `close`. The comparison is exact
-equality: no lemma forms, no `english`, and the phrase, perspectives and contexts take no part. The pointer index
+*Standard pointers.* When the initial dictionary probes miss, the engine compares `normalizedTerm` with
+the normalised `name` of every *eligible* standard bundle. A bundle is eligible when it has a `name` and a
+`documentation` link (A.3) and no concept anchors it with `exact` or `close`. The comparison is exact.
+Lemma forms, `english`, the phrase, perspectives and contexts take no part. The pointer index
 contributes no dictionary entries or vocabulary. A hit gives `standardPointers`, one per eligible bundle with that
 name, ordered by `scheme` and then `iri` in byte order. `matchedForm` is then `normalizedTerm`, `ambiguous` is false,
-and `candidates` and `alternatives` are empty. Strongly anchored bundles are excluded from pointer results, including
-when dictionary tokenisation yields no hit (under `prototype-v1` a punctuated name such as `Frame-Link` is tokenised by
-the dictionary lookup).
+and `candidates` and `alternatives` are empty. Strongly anchored bundles never give pointers. With `Frame-Link`
+derived from a strong anchor and no competing match, `prototype-v1` finds `frame-link` on the exact probe after
+the lemma forms and `prototype-v2` finds it on the first probe.
 
 *Miss.* When neither the dictionary lookup nor the pointer lookup finds anything, and under `prototype-v2` the
 compound rule finds no head, the result has `missing: true`, an
@@ -505,6 +512,11 @@ Four conformance vectors. U+0301 COMBINING ACUTE ACCENT is a non-starter of comb
   its sole fallback dictionary form is its normalised tokens joined by one space. The exact probe of `normalizedTerm`
   comes before the lemma forms and takes none of their 16 places. Phrase cues and rendering's same-word comparison use
   the lemma forms above under both profiles.
+* *Dictionary lookup with punctuation preserved.* Split `normalizedTerm` on U+0020 alone. Apply the candidate
+  rules above to each whole word. Strip a suffix only when at least two consecutive token runes immediately
+  precede it (for a token this is the existing two-rune minimum). Keep the word itself when it has no candidates.
+  Combine from the left in the same order, joining with one U+0020 and retaining the first 16 forms after each
+  word independently of the token pass. Only dictionary lookup uses this pass.
 * *Compound split* (`prototype-v2`, "Matching"). Applies to a key of Unicode letters only, one token. Each part has at
   least 3 runes, the modifier also after removing one linking `s` or `e`. The head is the first of the right part's
   lemma candidates above with at least 3 runes and an eligible entry of its own; the token itself comes first, then

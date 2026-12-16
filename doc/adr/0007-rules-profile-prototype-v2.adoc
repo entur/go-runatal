@@ -7,6 +7,10 @@ Accepted, 2026-12-09.
 Amended 2026-12-10, before any snapshot named the profile: a preferred label gets the `sender` bonus only against a
 rival tagged for the sender, because a bonus for every sender opened a lead, and a confident answer, without evidence.
 
+Amended 2026-12-16 for issue #27. To find labels such as `t-bane`, `prototype-v1` now probes the exact key
+after its lemma forms and before the pointer. Both profiles try inflection with punctuation preserved after
+a pointer miss. Only former misses change, except where an exact `prototype-v1` key now beats a same-named pointer.
+
 == Context
 
 A field test of the lookup found answers that were wrong and still carried `medium` confidence:
@@ -29,8 +33,7 @@ A snapshot names its `rulesVersion`, and a reader refuses a value it does not im
 == Decision
 
 A new rules profile, `prototype-v2`. The loader accepts `prototype-v1` and `prototype-v2` and the engine applies the
-rules its payload names for as long as it lives. `prototype-v1` is unchanged. `nfc-casefold-v1` and `tiebreak-v1`
-are unchanged.
+rules its payload names for as long as it lives. `nfc-casefold-v1` and `tiebreak-v1` are unchanged.
 
 `prototype-v2` differs from `prototype-v1` in these rules:
 
@@ -40,10 +43,10 @@ are unchanged.
   nonletters, including digits, marks, spaces and punctuation. Titlecase and uncased letters fail the test. For an
   all-capitals term the sole fallback dictionary form is the normalised tokens joined by one U+0020. Otherwise try
   the existing ordered, bounded whole-term lemma forms. Skip a repeat of `normalizedTerm`. The first dictionary key
-  with entries is `matchedForm` and supplies all the hits. If all dictionary probes miss, try the existing
-  standard-pointer lookup on `normalizedTerm`. After a miss on that probe, try the compound rule (the last rule below)
-  before returning a miss. The capitals gate applies
-  only to dictionary lookup. Phrase cues and rendering's same-word comparison use their existing lemma rules.
+  with entries is `matchedForm` and supplies all the hits. If these probes miss, try the exact standard pointer on
+  `normalizedTerm`, then the shared pass with punctuation preserved (skipped here for all capitals), then the
+  compound rule below. The capitals gate applies only to dictionary lookup. Phrase cues and rendering's same-word
+  comparison use their existing lemma rules.
 . *A preferred label keeps up with tagged rivals.* Award `sender` +2 once when the query names a sender and either
   (a) the sender is in the entry's existing perspective list, or (b) the entry is `primary` and at least one hit of
   another concept satisfies (a). A hit is an entry in the set ranked for the lookup: the entries of the matched key,
@@ -72,8 +75,8 @@ are unchanged.
    has no `matched` row. `matchedForm`, the `hidden` status reason and `sources` are unchanged.
 ** A hidden label that a curator marked `preferred` for the recipient stays eligible as the preferred form
    (`official`): that is an explicit choice of display form, not a matched search aid.
-. *The head of an unknown compound.* Only when every other step has missed (whole key, lemma or joined forms, standard
-  pointer). The validated `normalizedTerm` must equal its sole token, and every rune in the key must be a Unicode
+. *The head of an unknown compound.* Only when every earlier probe has missed. The validated
+  `normalizedTerm` must equal its sole token, and every rune in the key must be a Unicode
   letter. Apply the all-capitals test of the first rule to the original `Query.Term` and skip this rule on an
   all-capitals input.
 ** Try each rune boundary that leaves at least three runes on either side, at most 123 boundaries under A.6. The
