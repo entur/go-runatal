@@ -156,7 +156,7 @@ func (s *SourceIDs) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 	return nil
 }
 
-// Document holds a Firestore field map, a JSON object (jsontext.Value) or a typed record.
+// Document holds a Firestore field map or a typed record.
 type Document struct {
 	Collection string
 	Key        string
@@ -215,9 +215,10 @@ func Decode(docs []Document) (Catalog, error) {
 			return Catalog{}, fmt.Errorf("document %d (%s): %w", i, doc.Collection, err)
 		}
 	}
-	if err := errors.Join(order("sources", c.Sources), order("perspectives", c.Perspectives),
+	err := errors.Join(order("sources", c.Sources), order("perspectives", c.Perspectives),
 		order("contexts", c.Contexts), order("schemes", c.Schemes),
-		order("standards", c.Standards), order("concepts", c.Concepts)); err != nil {
+		order("standards", c.Standards), order("concepts", c.Concepts))
+	if err != nil {
 		return Catalog{}, err
 	}
 	return c, nil
@@ -227,20 +228,13 @@ func add[T row](rows *[]T, doc Document) error {
 	// The JSON conversion would turn a missing or null position into zero,
 	// and can turn a Firestore double into an integer.
 	switch fields := doc.Fields.(type) {
+	case T:
 	case map[string]any:
 		if _, ok := fields["position"].(int64); !ok {
 			return errors.New("expected an integer position")
 		}
-	case jsontext.Value:
-		var header struct {
-			Position *int64 `json:"position"`
-		}
-		if err := json.Unmarshal(fields, &header); err != nil {
-			return err
-		}
-		if header.Position == nil {
-			return errors.New("missing position")
-		}
+	default:
+		return errors.New("expected Firestore fields or a typed record")
 	}
 	data, err := json.Marshal(doc.Fields)
 	if err != nil {

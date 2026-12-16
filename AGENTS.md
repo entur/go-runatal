@@ -7,9 +7,9 @@ Follow [entur/ai](https://github.com/entur/ai) ([CONVENTIONS.md](https://github.
 - Public repository: nothing internal to Entur in files, commits or PRs. Test data is synthetic and public-safe: no
   real snapshot, no internal source, URL, API, team channel or product name. A host supplies its own contact
   (`mcptool.Options.Contact`) and wording (`mcpkit.HostPolicy.Wording`).
-- The contract is `doc/contract.adoc` (AsciiDoc): the snapshot schema 1.2, engine rules, refresh, missing words,
-  word suggestions and the MCP tools. Change it in the same pull request as the code that changes the contract.
-  Decisions live in ADRs under `doc/adr/` (AsciiDoc).
+- The contract in `doc/contract.adoc` (AsciiDoc) covers snapshot schema 1.2, engine rules, refresh, "Catalog storage",
+  missing words, word suggestions and the MCP tools. Change it in the same pull request as the code that changes
+  the contract. Decisions live in ADRs under `doc/adr/` (AsciiDoc).
 - The root and `refresh` packages depend only on `golang.org/x/text`, pinned in `go.mod`: no cloud, database, MCP or
   logging SDK. `mcptool` may also build on go-mcpkit and the modules it pulls in, never on `refresh` or a cloud or
   logging SDK. `TestImportGraph` enforces this per package and pins every `go.mod` requirement. `mcptool`'s

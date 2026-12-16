@@ -57,10 +57,19 @@ jobs:
         run: go test -race -shuffle=on -count=1 ./...
 
   catalog:
+    name: catalog (${{ matrix.name }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: floor
+            go-version-file: catalog/go.mod
+          - name: stable
+            go-version: stable
     defaults:
       run:
         working-directory: catalog
@@ -73,8 +82,11 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: catalog/go.mod
+          go-version: ${{ matrix.go-version }}
+          go-version-file: ${{ matrix.go-version-file }}
           cache: false
+      - name: Tidy
+        run: go mod tidy -diff
       - name: Build
         run: go build ./...
       - name: Vet and start the Firestore emulator
@@ -93,10 +105,8 @@ jobs:
           done
           docker logs firestore-emulator
           exit 1
-      - name: Test
-        run: go test ./...
       - name: Race
-        run: go test -race ./...
+        run: go test -race -shuffle=on ./...
 
   test-386:
     runs-on: ubuntu-24.04
@@ -134,6 +144,12 @@ jobs:
         with:
           version: v2.15.0
           skip-cache: true
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: catalog
+          args: --config ../.golangci.yaml
+          skip-cache: true
 
   vuln:
     runs-on: ubuntu-24.04
@@ -152,6 +168,9 @@ jobs:
           cache: false
       - name: govulncheck (pinned in tools/go.mod)
         run: go -C tools tool govulncheck -C .. ./...
+      - name: govulncheck (catalog)
+        if: ${{ !cancelled() }}
+        run: go -C tools tool govulncheck -C ../catalog ./...
 
   fuzz:
     runs-on: ubuntu-24.04

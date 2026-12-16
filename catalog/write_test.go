@@ -106,22 +106,26 @@ func TestRefusals(t *testing.T) {
 }
 
 func TestCommitOutcome(t *testing.T) {
-	lost := status.Error(codes.Unavailable, "lost response")
 	for _, tc := range []struct {
-		name     string
-		revision int64
-		err      error
-		unknown  bool
+		name string
+		err  error
 	}{
-		{"read", 0, lost, false},
-		{"commit", 1, lost, true},
-		{"late timeout", 1, context.DeadlineExceeded, true},
-		{"abort", 1, status.Error(codes.Aborted, "conflict"), false},
+		{"lost response", status.Error(codes.Unavailable, "lost response")},
+		{"timeout", context.DeadlineExceeded},
+		{"abort", status.Error(codes.Aborted, "conflict")},
+		{"invalid", status.Error(codes.InvalidArgument, "invalid transaction")},
+		{"missing", status.Error(codes.NotFound, "missing transaction")},
+		{"precondition", status.Error(codes.FailedPrecondition, "expired transaction")},
+		{"stale revision", ErrStaleRevision},
+		{"policy", ErrPolicy},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rev, err := outcome(tc.revision, tc.err)
-			if rev != 0 || !errors.Is(err, tc.err) || errors.Is(err, ErrCommitUnknown) != tc.unknown {
-				t.Fatalf("outcome = %d, %v, want unknown %v", rev, err, tc.unknown)
+			if err := commitError(false, tc.err); !errors.Is(err, tc.err) || errors.Is(err, ErrCommitUnknown) {
+				t.Errorf("before commit = %v, want original error %v", err, tc.err)
+			}
+			err := commitError(true, tc.err)
+			if !errors.Is(err, ErrCommitUnknown) || !errors.Is(err, tc.err) {
+				t.Errorf("after commit attempt = %v, want unknown outcome wrapping %v", err, tc.err)
 			}
 		})
 	}

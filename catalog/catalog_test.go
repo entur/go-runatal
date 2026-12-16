@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"bytes"
-	"encoding/base64"
 	"encoding/json/jsontext"
 	"reflect"
 	"slices"
@@ -85,7 +84,7 @@ func TestRender(t *testing.T) {
 			t.Fatal(err)
 		}
 		key, err := runatal.SnapshotKey(m.Edition, m.SHA256)
-		if err != nil || m.Object != key || m.Sequence != 12 || !m.PublishedAt.Equal(at.Truncate(time.Microsecond)) {
+		if err != nil || m.Object != key || m.Sequence != 12 || !m.PublishedAt.Equal(at) {
 			t.Fatalf("%s manifest = %+v, key = %q, err = %v", view, m, key, err)
 		}
 		if _, err := runatal.Load(bytes.NewReader(p.Payload), m, runatal.LoadOptions{View: view}); err != nil {
@@ -102,7 +101,7 @@ func TestRender(t *testing.T) {
 	// label's restricted evidence, even though the concept has an open source.
 	want := jsontext.Value(`{
 		"schemaMajor":1,"schemaMinor":2,"requiredCapabilities":[],"edition":"partner","sequence":12,
-		"publishedAt":"2026-01-02T03:00:00.123456Z","rulesVersion":"prototype-v2",
+		"publishedAt":"2026-01-02T03:00:00.123456789Z","rulesVersion":"prototype-v2",
 		"normalizationVersion":"nfc-casefold-v1","weightPolicyVersion":"tiebreak-v1",
 		"sources":[{"id":"index","title":"Index","audience":"partner","classification":"open"},
 			{"id":"book/å","title":"Guide","audience":"open"},
@@ -133,27 +132,23 @@ func TestRender(t *testing.T) {
 
 func TestDecode(t *testing.T) {
 	key := DocumentKey("book/å")
-	raw, err := base64.RawURLEncoding.DecodeString(key)
-	if err != nil || string(raw) != "book/å" {
-		t.Fatalf("key %q decoded to %q: %v", key, raw, err)
-	}
 	for _, tc := range []struct {
-		name, collection, fields string
+		name, collection string
+		fields           map[string]any
 	}{
-		{"bad key", "sources", `{"id":"another","position":1}`},
-		{"unknown collection", "other", `{"id":"book/å","position":1}`},
-		{"approval", "concepts", `{"id":"book/å","position":1,"approved":true}`},
-		{"nested field", "concepts", `{"id":"book/å","position":1,"labels":[{"approvedBy":"x"}]}`},
-		{"duplicate", "sources", `{"id":"book/å","position":0,"position":1}`},
-		{"negative", "sources", `{"id":"book/å","position":-1}`},
-		{"missing position", "sources", `{"id":"book/å"}`},
-		{"null position", "sources", `{"id":"book/å","position":null}`},
-		{"empty evidence", "schemes", `{"id":"book/å","position":1,"sourceIDs":[]}`},
-		{"null evidence", "concepts", `{"id":"book/å","position":1,"labels":[{"sourceIDs":null}]}`},
+		{"bad key", "sources", map[string]any{"id": "another", "position": int64(1)}},
+		{"unknown collection", "other", map[string]any{"id": "book/å", "position": int64(1)}},
+		{"approval", "concepts", map[string]any{"id": "book/å", "position": int64(1), "approved": true}},
+		{"nested field", "concepts", map[string]any{"id": "book/å", "position": int64(1), "labels": []any{map[string]any{"approvedBy": "x"}}}},
+		{"negative", "sources", map[string]any{"id": "book/å", "position": int64(-1)}},
+		{"missing position", "sources", map[string]any{"id": "book/å"}},
+		{"null position", "sources", map[string]any{"id": "book/å", "position": nil}},
+		{"empty evidence", "schemes", map[string]any{"id": "book/å", "position": int64(1), "sourceIDs": []any{}}},
+		{"null evidence", "concepts", map[string]any{"id": "book/å", "position": int64(1), "labels": []any{map[string]any{"sourceIDs": nil}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := Decode([]Document{{tc.collection, key, jsontext.Value(tc.fields)}}); err == nil {
-				t.Fatalf("accepted %s", tc.fields)
+			if _, err := Decode([]Document{{tc.collection, key, tc.fields}}); err == nil {
+				t.Fatalf("accepted %v", tc.fields)
 			}
 		})
 	}

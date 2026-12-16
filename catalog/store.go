@@ -23,9 +23,6 @@ type Store struct {
 // Fetch reads the manifest first. The payload slot can be replaced between
 // calls, so the second read uses the first document's read time.
 func (s Store) Fetch(ctx context.Context, current refresh.Current) (refresh.Download, error) {
-	if s.Edition != runatal.EditionInternal && s.Edition != runatal.EditionPartner {
-		return refresh.Download{}, runatal.ErrInvalidInput
-	}
 	doc, err := s.Client.Collection("editions").Doc(string(s.Edition)).Get(ctx)
 	if err != nil {
 		return refresh.Download{}, err

@@ -14,15 +14,19 @@ Documentation, translations, and discussion may combine human and AI authorship.
 
 ```sh
 gofmt -l .                                   # must print nothing
-go mod tidy -diff && go -C tools mod tidy -diff
+go mod tidy -diff && go -C catalog mod tidy -diff && go -C tools mod tidy -diff
 go vet ./... && go test -race -shuffle=on ./...
+go -C catalog build ./... && go -C catalog vet ./... && go -C catalog test -race -shuffle=on ./...
 GOARCH=386 go test ./...                     # 32-bit
 golangci-lint run                            # v2.15.0
+(cd catalog && golangci-lint run --config ../.golangci.yaml ./...)
 go -C tools tool govulncheck -C .. ./...
+go -C tools tool govulncheck -C ../catalog ./...
 actionlint && uvx zizmor@1.31.1 --offline .github/
 ```
 
-Tests never use the network and stay quick.
+Set `FIRESTORE_EMULATOR_HOST` to a running Firestore emulator to include the catalog integration tests.
+They skip locally without an emulator and fail in CI if the variable is missing. Other tests run offline.
 
 ## Commits
 

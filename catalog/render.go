@@ -25,13 +25,13 @@ type Editions struct {
 }
 
 // Render validates a catalog and builds both editions without modifying c.
-// The publication time is UTC at Firestore's microsecond precision.
+// It preserves the supplied instant in UTC so existing publications can be reproduced exactly.
 func Render(c Catalog, revision int64, changedAt time.Time) (Editions, error) {
 	c, err := Decode(c.Documents())
 	if err != nil {
 		return Editions{}, err
 	}
-	changedAt = changedAt.UTC().Truncate(time.Microsecond)
+	changedAt = changedAt.UTC()
 	internal, err := render(c, runatal.InternalView, revision, changedAt)
 	if err != nil {
 		return Editions{}, err

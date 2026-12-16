@@ -46,8 +46,8 @@ type metadata struct {
 func Write(ctx context.Context, client *firestore.Client, opts WriteOptions,
 	change func(context.Context, *firestore.Transaction, *Catalog) error) (int64, error) {
 	var revision int64
+	var reachedCommit bool
 	err := client.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
-		revision = 0
 		meta, docs, err := read(client, tx)
 		if err != nil {
 			return err
@@ -79,27 +79,22 @@ func Write(ctx context.Context, client *firestore.Client, opts WriteOptions,
 			return err
 		}
 		revision = next.Revision
+		reachedCommit = true
 		return nil
 	})
-	return outcome(revision, err)
+	if err != nil {
+		return 0, commitError(reachedCommit, err)
+	}
+	return revision, nil
 }
 
-// A positive revision means the callback handed the transaction to Firestore
-// for commit. A transport error at that point cannot prove a rollback.
-func outcome(revision int64, err error) (int64, error) {
-	if err == nil {
-		return revision, nil
+// Firestore can retry Commit or the whole transaction. A later error cannot
+// rule out success of an earlier attempt whose acknowledgement was lost.
+func commitError(reachedCommit bool, err error) error {
+	if reachedCommit {
+		return fmt.Errorf("%w: %w", ErrCommitUnknown, err)
 	}
-	if revision == 0 {
-		return 0, err
-	}
-	switch status.Code(err) {
-	case codes.Aborted, codes.AlreadyExists, codes.FailedPrecondition, codes.InvalidArgument,
-		codes.NotFound, codes.PermissionDenied, codes.Unauthenticated:
-		return 0, err
-	default:
-		return 0, fmt.Errorf("%w: %w", ErrCommitUnknown, err)
-	}
+	return err
 }
 
 func read(client *firestore.Client, tx *firestore.Transaction) (metadata, []Document, error) {

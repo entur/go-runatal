@@ -21,6 +21,8 @@ jobs:
     outputs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
+      catalog--release_created: ${{ steps.release.outputs['catalog--release_created'] }}
+      catalog--tag_name: ${{ steps.release.outputs['catalog--tag_name'] }}
     steps:
       # No checkout: release-please works through the GitHub API, so no
       # repository code runs with this job's write token.
@@ -39,8 +41,9 @@ jobs:
       contents: read
     env:
       GOTOOLCHAIN: local
+      MODULE: github.com/entur/go-runatal
       TAG: ${{ needs.release-please.outputs.tag_name }}
-    steps:
+    steps: &verify-steps
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
@@ -55,7 +58,7 @@ jobs:
             local dir
             dir="$(mktemp -d)"
             (cd "${dir}" && GOFLAGS=-mod=mod GOMODCACHE="${dir}/mod" GOPROXY="$1" GOSUMDB="$2" \
-              go mod download -json "github.com/entur/go-runatal@${TAG}" | jq -r .Sum)
+              go mod download -json "${MODULE}@${TAG#catalog/}" | jq -r .Sum)
           }
           proxy_sum="$(sum_via https://proxy.golang.org sum.golang.org)"
           tree_sum="$(sum_via direct off)"
@@ -67,3 +70,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: gh release verify "${TAG}"
+
+  verify-catalog:
+    needs: release-please
+    if: needs.release-please.outputs['catalog--release_created'] == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      GOTOOLCHAIN: local
+      MODULE: github.com/entur/go-runatal/catalog
+      TAG: ${{ needs.release-please.outputs['catalog--tag_name'] }}
+    steps: *verify-steps

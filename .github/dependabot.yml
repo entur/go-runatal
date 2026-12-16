@@ -23,7 +23,7 @@ updates:
         patterns: ["*"]
 
   - package-ecosystem: gomod
-    directories: ["/", "/tools"] # "/" is the library module; "/tools" holds dev tools only
+    directories: ["/", "/catalog", "/tools"]
     schedule:
       interval: monthly
     cooldown:

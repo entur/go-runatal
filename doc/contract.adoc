@@ -33,8 +33,9 @@ for interoperability. Everything else states what the library does. Code comment
 changes this document in the same change as the code.
 
 The root and `refresh` packages depend only on the standard library and `golang.org/x/text`. `mcptool` adds go-mcpkit
-(v0.7.0 or later) and the modules it pulls in, and never imports `refresh`. No package starts goroutines of its own,
-reads the environment, logs or keeps mutable package state.
+(v0.7.0 or later) and the modules it pulls in, and never imports `refresh`. The separate `catalog` module adds
+Firestore (`cloud.google.com/go/firestore`) and gRPC (`google.golang.org/grpc`). No package starts goroutines
+of its own, reads the environment, logs or keeps mutable package state.
 
 == Snapshot contract
 
