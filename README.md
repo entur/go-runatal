@@ -15,7 +15,7 @@ go get github.com/entur/go-runatal # Go 1.27.5 or later
 | `github.com/entur/go-runatal` (`runatal`) | Loads and validates a published snapshot (`Load`, `DecodeManifest`) into an immutable `Engine` and answers `Lookup`. Builds miss records (`NewMiss`) and word suggestions (`PrepareSuggestion`). |
 | `github.com/entur/go-runatal/refresh` | `Store` keeps an engine current from a host-supplied `Source`: it polls, validates, swaps atomically and keeps the last good engine on failure. |
 | `github.com/entur/go-runatal/mcptool` | The MCP tools as a [go-mcpkit](https://github.com/entur/go-mcpkit) tool package: `suggest_word_meaning` (read) and, when the host enables it, `add_word_suggestion` (additive write). |
-| `github.com/entur/go-runatal/catalog` | A separate module with Firestore and gRPC dependencies. It publishes both editions atomically, supplies a `refresh.Source` and records misses for one edition. |
+| `github.com/entur/go-runatal/catalog` | A separate module that depends on Firestore, gRPC, the Google API iterator and `mcptool` (go-mcpkit and the MCP SDK). It publishes both editions atomically, supplies a `refresh.Source` and stores misses and suggestions per edition. |
 
 The root and `refresh` packages depend only on `golang.org/x/text`; no cloud, database, MCP or logging SDK. They start no goroutines, read no environment and do no logging. The data is not in this repository: snapshots are published separately, and a host reads them through its own authenticated client.
 
