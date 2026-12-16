@@ -791,15 +791,28 @@ in ascending `__name__` order and can use index merging.
   An example needs exactly one eligible label of the given concept with that exact form and the chosen label ID.
   Every addition requires distinct, existing evidence sources and defaults to `internal` unless the curator
   chooses `disclose`. All partner targets must exist in the current partner projection, even for internal edits.
-  The `withheld` marker cannot serve as evidence.
+  The `withheld` marker cannot serve as evidence. New IDs depend only on the proposal and the catalog, so
+  resolving again at the same revision gives the same `Addition`. The _slug_ of a text is its lookup key form
+  ("Normalisation") with every run of characters other than Unicode letters (L) and decimal digits (Nd) replaced
+  by one `-`, and without a leading or trailing `-`. Each new ID is the first of `base`, `base-2`, `base-3` and so
+  on that is nonempty and unused in its namespace of the full catalog. Before the suffix, the base is cut at a
+  rune boundary, and a trailing `-` removed, so that the ID fits in 512 bytes. Each base is a slug:
+** a new concept: of the term, among concept IDs. `Check-in/check-out` gives `check-in-check-out`, `Blåbær` gives
+   `blåbær`, and a term without a letter or decimal digit starts at `-2`;
+** its preferred label: of the concept ID, a space and the language, such as `check-in-check-out-nb`, among the
+   IDs that preferred labels, labels and examples share (A.3);
+** an alternative label: of the concept ID, a space and the term, in that shared namespace. Concept `blue` and
+   term `Sky` give `blue-sky`;
+** an example: of the concept ID, a space, the term, a space and `example`, in that shared namespace, such as
+   `blue-sky-example`.
 * The host confirms the action, canonical proposal, addition and revision. It calls `Approve(ctx, curator, plan)`
   with the `Resolution` returned by `Resolve` unchanged, because `Record.At` is compared exactly. `Approve`
   rechecks the plan in `Write`, which enforces `catalog.Policy`. The transaction atomically publishes the
   edit, records approval, clears owners and expires the row. A retained approval
   succeeds without writing or advancing the revision. After TTL deletion, compare the entire concept at its ID
   or the entire label or example under its confirmed parent. A match proves publication of the exact addition
-  without identifying which proposal led to it. If the row is absent, an edit to the fact since approval
-  prevents a match and gives `ErrStaleSuggestion`. After an identical resubmission, a retry with a matching
+  without identifying which proposal or revision led to it. If the row is absent, an edit to the fact since
+  approval prevents a match and gives `ErrStaleSuggestion`. After an identical resubmission, a retry with a matching
   receipt succeeds and leaves the new row pending only if its stored `at` differs from the confirmed record's
   `at`. Otherwise a moved revision on a pending proposal gives `ErrStaleRevision`, even if another proposal
   published the same addition. A missing row without a matching receipt, an expired, rejected or mismatched
