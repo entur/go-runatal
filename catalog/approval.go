@@ -110,6 +110,9 @@ func (s *Suggestions) Approve(ctx context.Context, curator Owner, plan Resolutio
 			return err
 		}
 		if meta.Data()["revision"] != plan.Revision {
+			if plan.Addition.present(c) {
+				return errReceived // leave an identical resubmission pending
+			}
 			return ErrStaleRevision
 		}
 		addition, err := addProposal(c, rec, plan.Choice, plan.Revision)

@@ -132,7 +132,6 @@ func TestApproval(t *testing.T) {
 	if err := s.Approve(ctx, curator, plan, 1); !errors.Is(err, ErrStaleRevision) {
 		t.Fatalf("moved revision: %v", err)
 	}
-	unpublished := plan
 	plan, err = s.Resolve(ctx, rec.ID, choice)
 	if err != nil {
 		t.Fatal(err)
@@ -167,6 +166,16 @@ func TestApproval(t *testing.T) {
 	if _, err := ref.Set(ctx, d); err != nil {
 		t.Fatal(err)
 	}
+	// Different proposals resolved at the same revision share a prospective ID.
+	second := Owner{"issuer", "two", "gallery"}
+	rival := proposal(t, s.edition, "indigo")
+	if err := s.Save(ctx, second, rival); err != nil {
+		t.Fatal(err)
+	}
+	unpublished, err := s.Resolve(ctx, rival.ID, choice)
+	if err != nil || unpublished.Revision != plan.Revision || unpublished.Addition.Concept.ID != plan.Addition.Concept.ID {
+		t.Fatalf("expected two plans for the same concept ID: %v", err)
+	}
 	if err := s.Approve(ctx, curator, plan, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +204,15 @@ func TestApproval(t *testing.T) {
 	if err := s.Approve(ctx, curator, plan, 1); err != nil {
 		t.Fatalf("retry after TTL deletion: %v", err)
 	}
+	if err := s.Withdraw(ctx, second, rival); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Collection("suggestions").Doc(rival.ID).Delete(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Approve(ctx, curator, unpublished, 1); !errors.Is(err, ErrStaleSuggestion) {
+		t.Fatalf("same ID but different addition: %v", err)
+	}
 	after, err := client.GetAll(ctx, []*firestore.DocumentRef{meta.Ref, doc.Ref, ref})
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +220,14 @@ func TestApproval(t *testing.T) {
 	if !after[0].UpdateTime.Equal(meta.UpdateTime) || !after[1].UpdateTime.Equal(doc.UpdateTime) || after[2].Exists() {
 		t.Fatal("retry changed metadata, concept or suggestion")
 	}
-	if err := s.Approve(ctx, curator, unpublished, 1); !errors.Is(err, ErrStaleSuggestion) {
-		t.Fatalf("absent suggestion and addition: %v", err)
+	if err := s.Save(ctx, Owner{"issuer", "three", "workshop"}, proposal(t, s.edition, rec.Term)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Approve(ctx, curator, plan, 1); err != nil {
+		t.Fatalf("retry after identical resubmission: %v", err)
+	}
+	after, err = client.GetAll(ctx, []*firestore.DocumentRef{meta.Ref, ref})
+	if err != nil || !after[0].UpdateTime.Equal(meta.UpdateTime) || after[1].Data()["status"] != pending {
+		t.Fatalf("retry changed the revision or decided the resubmission: %v", err)
 	}
 }
