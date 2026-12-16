@@ -18,34 +18,39 @@ miss record (`NewMiss`) and the snapshot keys (`ManifestKey`, `SnapshotKey`).
 | `mcptool` | The MCP tools, as a go-mcpkit tool package that a host adds to its endpoints.
 |===
 
-Data arrives as published *snapshots*. Two *editions* are published separately: `internal` and `partner`. An engine,
+The nested module `github.com/entur/go-runatal/catalog` publishes snapshots in Firestore ("Catalog storage").
+
+Data arrives as published *snapshots* in two *editions*, `internal` and `partner`. An engine,
 a store or a tool package serves exactly one *view*: `InternalView` reads the internal edition, `PartnerView` reads the
 partner edition. In this document an *internal host* is a server that serves the internal view to employees, a
 *partner host* one that serves the partner view to partners, and a *publisher* writes snapshots.
 
 This document is normative. It defines the schema 1.2 wire format (schemas 1.0 and 1.1 remain supported wire
 versions), the `prototype-v1` and `prototype-v2` rules profiles, the `nfc-casefold-v1` normalisation profile and the
-`tiebreak-v1` weight policy, and what the three packages do. "A publisher must" and "a host must" state what a publisher or host has to do to
-interoperate; everything else states what the library does. Code comments cite sections by title
+`tiebreak-v1` weight policy, and what the packages do. "A publisher must" and "a host must" state the requirements
+for interoperability. Everything else states what the library does. Code comments cite sections by title
 (`doc/contract.adoc, "Refresh"`) or appendix number (`doc/contract.adoc, Appendix A.2`). A change to the contract
 changes this document in the same change as the code.
 
 The root and `refresh` packages depend only on the standard library and `golang.org/x/text`. `mcptool` adds go-mcpkit
-(v0.7.0 or later) and the modules it pulls in, and never imports `refresh`. No package starts goroutines of its own,
-reads the environment, logs or keeps mutable package state.
+(v0.7.0 or later) and the modules it pulls in, and never imports `refresh`. The separate `catalog` module adds
+Firestore (`cloud.google.com/go/firestore`) and gRPC (`google.golang.org/grpc`). No package starts goroutines
+of its own, reads the environment, logs or keeps mutable package state.
 
 == Snapshot contract
 
-* *Manifest and payload.* Each edition and schema major has a small mutable *manifest* that names an immutable
-  *payload*: one uncompressed UTF-8 JSON document. Appendix A defines both.
+* *Manifest and payload.* Each publication has an A.2 *manifest* identifying one immutable *payload*, the exact
+  bytes of an uncompressed UTF-8 JSON document. A database may atomically replace the current pair in fixed slots
+  for the edition and schema major. Storage compression is transparent to length and digest checks.
 * *Header.* The manifest carries `schemaMajor`, `schemaMinor`, `requiredCapabilities`, `edition`, `sequence`, `object`,
   `bytes`, `sha256` and `publishedAt`. The payload repeats `schemaMajor`, `schemaMinor`, `requiredCapabilities`,
   `edition`, `sequence` and `publishedAt`, which must equal the manifest's, and names the three profiles. `object`,
   `bytes` and `sha256` are manifest-only.
 * *Integrity.* `Load` reads at most `bytes` + 1 bytes of the payload. Before decoding it checks the exact received
   length against `bytes` and the SHA-256 of those exact bytes against `sha256`; a mismatch rejects the snapshot.
-* *Authenticity.* The digest proves integrity, not origin. A host must read the manifest and payload from a source
-  that only that edition's publisher can write.
+* *Authenticity.* The digest establishes integrity only. A host must trust every principal able to change a
+  manifest, payload, underlying catalog, revision metadata or rendering rules as a publisher of every affected
+  edition. A direct replacement of a valid pair can reach hosts on the next refresh.
 * *Whole-snapshot rejection.* Any violation (malformed JSON, invalid UTF-8, duplicate members or IDs, trailing data,
   dangling references, header mismatch, a limit in A.6, a partner rule in A.7) rejects the whole prospective snapshot.
   Nothing is repaired, truncated or partly installed. A valid payload with only the header is an empty snapshot and
@@ -536,16 +541,16 @@ other text kinds as A.1 says.
   is fixed when an engine, a store or a tool package is built; a query cannot change it. `View.Edition()` names the
   edition it reads: `internal` or `partner`.
 * An engine loads only its view's edition. A manifest of another edition fails with `ErrEditionMismatch`.
-* The partner edition is its own publication, in its own namespace, with its own sequence and digest. An engine never
-  filters one edition into another at query time.
+* Each edition has a separate logical namespace, manifest, digest and sequence. Both sequences may advance together
+  at one catalog revision. An engine never filters one edition into another at query time.
 * `Load` with `PartnerView` checks the partner rules (A.7) over the whole decoded payload before it indexes anything.
   In short: a source is permitted only when its `audience` is exactly `open` or `partner` and its `classification` is
-  absent or exactly `open`; every source in the catalog must be permitted; every fact carries its own nonempty
+  absent, `null` or exactly `open`; every source in the payload must be permitted; every fact carries its own nonempty
   `sourceIDs`, all permitted; nothing inherits. Any violation rejects the whole artifact with `ErrInvalidSnapshot` and
   `ErrPartnerProvenance`, and a refresh store keeps its previous engine.
 * Only the validated graph takes part in matching, cues, collapse, ranking and rendering.
-* A partner publisher must write only permitted facts to the partner namespace, each with its own permitted
-  `sourceIDs`, and must compute partner weights from permitted observations only.
+* A partner publisher must project permitted facts before publication, each with its own permitted `sourceIDs`,
+  exclude all other facts and compute partner weights from permitted observations only.
 * Nothing is revoked at query time. While refresh fails, a store keeps serving its last good snapshot, including facts
   that were permitted when it was published; age alone never evicts a snapshot.
 
@@ -560,11 +565,11 @@ The `refresh` package keeps an engine current. The host supplies a `Source`, bui
 with the installed manifest and no body. `current` identifies the installed snapshot by edition, sequence and
 `sha256`, and is the zero value before any install. A Source:
 
-* must read the edition's manifest (A.2), decode it with `DecodeManifest`, and open the payload that its `object`
-  names;
-* must make `Fetch`, and every read from `Body`, end when `ctx` ends: the store enforces its timeout only through
-  `ctx`;
-* may answer `Unchanged` only when the published manifest is exactly the installed one.
+* must decode the edition's A.2 manifest with `DecodeManifest` and, unless unchanged, return the exact uncompressed
+  bytes named by `object`. A database Source must resolve both at the same consistent read time.
+* must make `Fetch` and every read from `Body` end when `ctx` ends. The store enforces its timeout only through `ctx`.
+* may answer `Unchanged` without opening the payload on a match of all three fields of a nonzero `current`. It must
+  return the full decoded manifest. The store requires exact equality with the installed manifest in every field.
 
 The store closes a non-nil `Body` on every path and validates everything a Source returns, so a Source cannot install
 unvalidated data.
@@ -645,6 +650,80 @@ payload excerpts or source metadata; a category is safe as a metric label.
 A failed attempt is an `*Error` naming its category. It unwraps to `ErrInvalidSnapshot`, `ErrUnsupportedVersion` or
 `ErrEditionMismatch` for those categories, and to nothing otherwise.
 
+== Catalog storage
+
+The `catalog` module stores one dictionary for schema major 1 in Firestore. The caller chooses the project
+and database and owns the client. Every database writer must be trusted to publish both editions.
+
+=== Documents
+
+Each of the six collections stores one document per A.3 record. The document key is the unpadded URL-safe
+base64 encoding of the exact UTF-8 `id` (`DocumentKey`). The record keeps its `id` and wire field names. A
+nonnegative integer `position` orders each collection, with no ties. Array order within a document is curated.
+Unknown fields, including approval fields, are rejected. Presence in the catalog means approval.
+
+[cols="1,4"]
+|===
+| Collection | Content
+
+| `sources` | Evidence records. The ID `withheld` is reserved for the partner projection.
+| `perspectives` | Rendering preferences and an optional description with its own evidence.
+| `contexts`, `schemes` | Lookup contexts and concept schemes with optional descriptions and evidence.
+| `standards` | One sourced content bundle per anchor IRI.
+| `concepts` | Scheme, evidence, rendering mode and ordered preferred labels, labels with examples,
+definitions, scope notes, anchors and relations.
+|===
+
+All nested facts and all records except sources may carry `internal` (boolean, default false).
+Neither `internal` nor `position` appears in a payload. Evidence lists follow A.4.
+
+* `meta/catalog` holds `revision` (positive int64), `changedAt` (UTC timestamp at microsecond precision) and
+  `policy` (integer). Each successful `Write` stores the module's `catalog.Policy` constant (currently 1). Raise it only
+  for incompatible changes to the projection or catalog semantics, after upgrading all writers. Formatting
+  changes do not raise it.
+* `editions/<edition>` holds the verbatim A.2 JSON in a bytes field named `manifest`. `payloads/<edition>` holds
+  the compressed payload in a bytes field named `gzip`. Both editions use the same revision and timestamp.
+
+=== Publication
+
+Every catalog write, including approval and restore, uses one Firestore transaction.
+
+. Read `meta/catalog` and all six collections before any write. Missing metadata starts at revision zero only
+  if both publication pairs can be created without overwriting any document.
+. Return `ErrPolicy` if the stored `policy` exceeds `catalog.Policy`. Refuse a mismatch with a supplied
+  expected revision.
+. Apply the change in memory. A callback may include related writes, such as a decision, in this transaction.
+  Firestore may retry the whole operation.
+. Strictly validate the edited records as on read, including keys, positions and reserved IDs. Check all
+  references in the full edition before projecting the partner edition.
+. Render schema 1.2 with `prototype-v2`, the A.3 normalisation and weight policies and no weight records.
+  Set `sequence` to the greater of `revision + 1` and the supplied revision floor. For restore the floor must
+  exceed every previously issued sequence. Set `publishedAt` to `changedAt`, the write time on the first
+  publication or a catalog change. A bump without changes preserves `changedAt`.
+. Validate both publications with `Load` under their respective views. Refuse publication if either edition
+  has no concepts or either gzip field exceeds 1,048,487 bytes.
+. Commit only the changed catalog documents, both publication pairs, any related decision and the new
+  `meta/catalog` together. A refusal writes nothing. A lost commit acknowledgement has an unknown outcome
+  (`ErrCommitUnknown`). An absent decision record cannot establish failure.
+
+The internal edition includes all records and facts. For partners resolve A.4 evidence before filtering.
+Keep only sources permitted by A.7. Give each fact requiring evidence its own list of permitted sources from
+its effective set. If all evidence was withheld, cite only the permitted marker source `withheld`. Drop
+unsourced descriptions and relations, internal records and facts, concepts left without a preferred label
+and anything that refers to a removed record.
+
+=== Host access
+
+`catalog.Store` is bound to one edition. As a `refresh.Source` it decodes `editions/<edition>` with `DecodeManifest`
+and rejects a different edition or an `object` unequal to `SnapshotKey(edition, sha256)`. On a match as defined
+in "Refresh" it returns the decoded manifest with `Unchanged` without reading the payload. Otherwise it reads
+`payloads/<edition>` at the manifest's read time and streams at most `bytes + 1` uncompressed bytes, stopping
+on cancellation.
+
+`WriteMiss` accepts only the bound edition. It adds one document per occurrence to `misses` with the fields
+in "Missing words", including `edition`. Both `at` and `expireAt` are timestamps. Set `expireAt` to `at` plus
+80 days and apply the retention controls below.
+
 == Missing words
 
 A host records the terms Runatal does not know, so curators can see what people search for and add it.
@@ -674,16 +753,20 @@ A host records the terms Runatal does not know, so curators can see what people 
 |===
 * The record never holds the phrase the term appeared in.
 
-The library stores nothing. A host that records misses:
+The engine stores nothing. A host that records misses:
 
 * must add no user identity to the record or beside it;
 * may add its own service name and, on a partner host, the partner organisation, as fields of its own;
-* must keep internal and partner misses apart, so that a partner host can never read internal misses;
-* must keep raw miss records for at most 90 days, because a term is free text that can hold personal data; aggregated
-  counts per normalised term may be kept longer.
+* must partition misses by edition and bind each adapter to its edition. Shared storage and grants require explicit
+  trust in every principal with cross-edition access.
+* must delete raw miss records within 90 days because a term can hold personal data. TTL deletion is best effort.
+  Set expiry early enough to allow for deletion delays and backups, monitor delays and promptly remove overdue
+  records. Existing backups may retain deleted records until their documented expiry. Aggregated counts per
+  normalised term may be kept longer.
 
-`mcptool` hands each record to the host through `Options.OnMiss` ("MCP tools"); the host writes it as one structured
-event, `runatal_miss`. A call with several terms gives one record per occurrence for which `NewMiss` returns one,
+`mcptool` hands each record to the host through `Options.OnMiss` ("MCP tools"). The host may write each structured
+`runatal_miss` event directly to storage with expiry metadata or to a log under the same restrictions.
+A call with several terms gives one record per occurrence for which `NewMiss` returns one,
 compound heads with `missing: false` included, repeats included, so counts do
 not depend on how a client groups its lookups. A call that fails before the callbacks are dispatched gives none; a
 callback that panics fails the call, and callbacks that ran before it stay run.
@@ -829,8 +912,9 @@ holds no contributor, user, partner organisation, request, session, trace, `even
   the outcome is unknown.
 * It must honour `ctx`, with cancellation-aware I/O within the host's deadline. A late cancellation is an unknown
   outcome unless the adapter proves the abort.
-* Internal and partner suggestions must use separate, edition-bound adapters, stores, grants and queues. An adapter
-  must itself refuse a record of the other edition.
+* Adapters and logical queues must be edition-bound. Each adapter must enforce its edition on every point read,
+  query, count, cursor and write, and reject foreign records. Shared storage and grants require explicit trust in
+  every principal with cross-edition access.
 
 The sink's error is never shown or passed on: the tool answers with a fixed text.
 
@@ -1000,10 +1084,11 @@ The library cannot prove any of this; a host must meet it before it enables `add
   restricted access and retention in place. A host that keeps the history above says so in the notice, with who can
   read it.
 * A host must delete raw text, and controlled copies of its ID, within 90 days, or earlier on an upheld request,
-  including logs, dead letters, replicas, restores and backfills. A record a curator approved, and its history, may
-  be kept past 90 days until a published snapshot includes it, unless an erasure is upheld. A backup that already
-  exists may keep deleted material until it expires at the end of its stated retention, which the notice gives. The
-  ID is derived from the text, so it is personal data where the text is. Audit and trace systems must never become
+  including logs, dead letters, replicas, restores and backfills. Unless an erasure is upheld, a curator-approved
+  record and its history may outlive 90 days only while awaiting inclusion in a publication. A validated change
+  committed atomically with approval ends this hold at commit, regardless of host refresh or file export.
+  An existing backup may keep deleted material until the end of the retention period stated in the notice.
+  The ID is derived from the text, so it is personal data where the text is. Audit and trace systems must never become
   permanent stores of content IDs. A receipt a client keeps is outside this guarantee, and the notice says so.
 * A host repeats an upheld erasure whenever a restore may have brought the proposal back or a replay is known to
   have recreated it. Where approvals can be replayed ("Approval"), it either suppresses recreation throughout the
@@ -1558,8 +1643,9 @@ a mis-encoded publication. Other non-ASCII characters are allowed.
 | `publishedAt` | yes | RFC 3339 in UTC with a `Z` suffix (fractional seconds allowed).
 |===
 
-*Keys.* Each edition is published in its own snapshot namespace. The module owns the key layout, so hosts and
-publishers cannot drift apart:
+*Keys.* Each edition and major has its own logical namespace. The `object` key identifies the immutable payload,
+even when a database stores the current pair in replaceable slots. A database publisher uses `SnapshotKey` and
+need not store files. The following layout applies to file distribution.
 
 * The manifest is at `<edition>/v<schemaMajor>/manifest.json` (`ManifestKey`). Hosts read it; publishers write it.
 * A publisher stores the payload at `<edition>/v<schemaMajor>/snapshots/<sha256>.json` (`SnapshotKey`), where
@@ -1808,5 +1894,6 @@ installs a partner publication, and a refresh store keeps its previous engine.
   their examples, definitions, scope notes, anchors, relations), weights; then `sources[]`.
 * *Unknown members* are ignored as in A.1: never indexed or returned. Anything a partner reader must enforce needs a
   new major or a required capability.
-* *Publisher.* The partner publisher must project only permitted facts before writing the partner namespace, with its
-  own sequence and digest, and must compute partner weights from permitted observations only.
+* *Publisher.* Before publication the partner publisher must project only permitted facts with their own permitted
+  source lists and derive partner weights only from permitted observations. The partner manifest and digest remain
+  separate even when both editions share a revision.

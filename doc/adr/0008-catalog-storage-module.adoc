@@ -1,0 +1,22 @@
+= 8. A public catalog storage module
+
+== Status
+
+Accepted, 2026-12-16.
+
+== Context
+
+Editors and hosts need one implementation of catalog validation, partner projection and atomic publication.
+Each host must be able to fetch it in ordinary Go builds without credentials. Readers of snapshot files
+have no use for a database client.
+
+== Decision
+
+Publish `github.com/entur/go-runatal/catalog` as a nested module in this public repository, beside the contract
+it implements. Its own `go.mod` keeps Firestore out of the root module and `refresh`. Callers supply the client
+and choose the project and database. The module contains only generic code and synthetic test data.
+
+== Consequences
+
+* Hosts and editors can use the same publisher and read the bytes it validated.
+* The nested module needs its own tests, dependency updates and release tags under `catalog/v`.

@@ -7,9 +7,10 @@ import (
 	"github.com/entur/go-runatal"
 )
 
-// Source fetches the published snapshot of the store's edition. It is the transport boundary: an implementation
-// reads a fixed manifest location (bounded, decoded with [runatal.DecodeManifest]) and opens the payload the
-// manifest names. The store validates everything a Source returns, so a Source cannot install unvalidated data.
+// Source fetches the published snapshot of the store's edition. It decodes the manifest with
+// [runatal.DecodeManifest] and supplies the exact uncompressed bytes its object names unless unchanged.
+// A database source must resolve both at one consistent read time. The store validates the download,
+// including full manifest equality on an unchanged response.
 type Source interface {
 	// Fetch returns the current publication. current identifies the installed snapshot (the zero value before any
 	// install), so the Source may answer Unchanged instead of opening the payload again.
