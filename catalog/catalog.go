@@ -3,12 +3,12 @@ package catalog
 
 import (
 	"cmp"
-	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 // Catalog holds the six collections. Position orders each collection, while
@@ -163,8 +163,15 @@ type Document struct {
 	Fields     any
 }
 
-// DocumentKey encodes the exact ID as reversible, unpadded URL-safe base64.
-func DocumentKey(id string) string { return base64.RawURLEncoding.EncodeToString([]byte(id)) }
+// DocumentKey returns the ID as its Firestore document ID, percent-encoding "%"
+// and "/" and the first byte of an ID Firestore reserves: ".", ".." or __name__.
+func DocumentKey(id string) string {
+	key := strings.ReplaceAll(strings.ReplaceAll(id, "%", "%25"), "/", "%2F")
+	if key == "." || key == ".." || len(key) >= 4 && strings.HasPrefix(key, "__") && strings.HasSuffix(key, "__") {
+		key = fmt.Sprintf("%%%02X", key[0]) + key[1:]
+	}
+	return key
+}
 
 func (r Record) record() Record { return r }
 

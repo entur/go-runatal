@@ -130,6 +130,25 @@ func TestRender(t *testing.T) {
 	}
 }
 
+func TestDocumentKey(t *testing.T) {
+	for id, want := range map[string]string{
+		"change-control-board":        "change-control-board",
+		"https://example.invalid/a#b": "https:%2F%2Fexample.invalid%2Fa#b",
+		"book/å":                      "book%2Få",
+		"50/":                         "50%2F",
+		"50%2F":                       "50%252F",
+		".":                           "%2E",
+		"..":                          "%2E.",
+		"...":                         "...",
+		"__name__":                    "%5F_name__",
+		"___":                         "___",
+	} {
+		if got := DocumentKey(id); got != want {
+			t.Errorf("DocumentKey(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
+
 func TestDecode(t *testing.T) {
 	key := DocumentKey("book/å")
 	for _, tc := range []struct {

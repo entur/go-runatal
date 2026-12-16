@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,6 +106,16 @@ func TestRefusals(t *testing.T) {
 				t.Errorf("got %d writes, %v, want refusal", len(writes), err)
 			}
 		})
+	}
+}
+
+func TestKeyLimit(t *testing.T) {
+	_, writes, err := prepare(metadata{}, fixture().Documents(), WriteOptions{}, time.Now(), func(c *Catalog) error {
+		c.Sources = append(c.Sources, Source{Record: Record{strings.Repeat("/", 501), 9}, Title: "Long"})
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "sources: document key exceeds 1500 bytes") || writes != nil {
+		t.Fatalf("got %d writes, %v, want the key refused", len(writes), err)
 	}
 }
 

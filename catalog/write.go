@@ -156,6 +156,11 @@ func prepare(meta metadata, docs []Document, opts WriteOptions, now time.Time,
 			return metadata{}, nil, err
 		}
 		writes = changes(before, edited)
+		for path := range writes {
+			if collection, key, _ := strings.Cut(path, "/"); len(key) > maxKeyBytes {
+				return metadata{}, nil, fmt.Errorf("%s: document key exceeds %d bytes", collection, maxKeyBytes)
+			}
+		}
 	}
 	if len(writes) > 0 || meta.Revision == 0 {
 		meta.ChangedAt = now.UTC().Truncate(time.Microsecond)
@@ -195,6 +200,9 @@ func changes(before, after Catalog) map[string]any {
 	}
 	return writes
 }
+
+// Firestore refuses a longer document ID at commit, where the outcome would be unknown.
+const maxKeyBytes = 1500
 
 // The field limit leaves 89 bytes for the document name, field name and
 // overhead, enough for either payloads/<edition> document with one gzip field.
