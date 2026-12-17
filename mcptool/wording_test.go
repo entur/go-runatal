@@ -95,11 +95,12 @@ func TestWording(t *testing.T) {
 		"fallback": partnerFallback, "unavailable": unavailableText, "invalid input": invalidInputText,
 		"input schema": schemaText(t, jsonschema.For[input]), "output schema": schemaText(t, jsonschema.For[answer])},
 		internalFixtureIDs(t, false))
-	// Both views and both lengths tell the caller how to give terms and how to ask for the full record.
+	// Both views and both lengths explain how to request the full record and find an abbreviation's full form.
 	for name, text := range map[string]string{"internal description": internalDescription, "internal short": internalShort,
 		"partner description": partnerDescription, "partner short": partnerShort} {
-		for _, want := range []string{"1 to 10", "terms", "phrase", "full"} {
-			if !strings.Contains(text, want) {
+		lower := strings.ToLower(text)
+		for _, want := range []string{"1 to 10", "terms", "phrase", "set full to true", "use the matched label's abbreviation_of if present"} {
+			if !strings.Contains(lower, want) {
 				t.Errorf("%s lacks %q", name, want)
 			}
 		}
@@ -128,15 +129,6 @@ func TestWording(t *testing.T) {
 			!strings.Contains(text, "When confidence.basis is compound-head, say that the whole term is unknown and that matched_form was "+
 				"looked up as a possible final part. Explain the meaning of that part only and attribute its definition and sources to it.") {
 			t.Errorf("%s does not explain a compound-head answer", name)
-		}
-	}
-	// An abbreviation: every description says that text spells it out.
-	for name, text := range map[string]string{"internal description": internalDescription, "partner description": partnerDescription,
-		"internal short": internalShort, "partner short": partnerShort} {
-		if !strings.Contains(text, "Use text to expand abbreviations.") &&
-			!strings.Contains(text, "When the match is an abbreviation, text gives the written-out form with the abbreviation in "+
-				"parentheses; expand it in your answer, and if several meanings share the abbreviation, report the ambiguity.") {
-			t.Errorf("%s does not say how to expand an abbreviation", name)
 		}
 	}
 	if !strings.Contains(field(reflect.TypeFor[confidence](), "Basis"), "compound-head") {

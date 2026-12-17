@@ -40,8 +40,8 @@ const (
 		"Statuses: primary is the concept's own preferred label; preferred is a label that the perspectives it lists prefer, everyone when it lists none; " +
 		"admitted is an ordinary alternative, standard a name from a data standard, deprecated a form no longer recommended, and hidden a search aid " +
 		"for the same meaning: on the newer rules a hidden form is not shown just because it matched, and it is never a label row; it can still appear where it is also the preferred form. Older snapshots can show it in parentheses. For a deprecated match, use preferred_label (full) or text (short). " +
-		"When the match is an abbreviation, text gives the written-out form with the abbreviation in parentheses; expand it in your " +
-		"answer, and if several meanings share the abbreviation, report the ambiguity. " +
+		"To expand an abbreviation, set full to true for that term alone. Use the matched label's abbreviation_of if present. " +
+		"Do not infer the full form from text. " +
 		"Cite the sources. standard_pointers, when present, are not ranked " +
 		"meanings: the term is a class in a public transport data standard that the guide does not explain, so name the standard and show its " +
 		"documentation link unchanged. When confidence.basis is compound-head, say that the whole term is unknown and that matched_form was " +
@@ -54,19 +54,19 @@ const (
 // tool.
 const (
 	internalShort = "Suggests what a word, abbreviation, or phrase most likely means based on usage in Entur, returning ranked possible " +
-		"meanings. Results reflect observed usage, not curated definitions. Use it for Entur jargon or a word teams use " +
-		"differently, before you explain or act on it. Give 1 to 10 entries in terms. Use phrase for a shared sentence. sender and recipient are perspective IDs such as " +
-		"developer, contexts IDs such as mode-rail; leave them empty rather than guess. " + shortGuide
+		"meanings. Results reflect observed usage, not curated definitions. Check Entur jargon or words teams use differently " +
+		"before you explain or act. Give 1 to 10 entries in terms. Use phrase for a shared sentence. Use perspective IDs like " +
+		"developer for sender and recipient, and IDs like mode-rail for contexts. Do not guess. " + shortGuide
 
 	partnerShort = "Suggests what a word or abbreviation used at Entur most likely means, returning ranked possible meanings. Use it for a " +
 		"word or abbreviation used at Entur that you are unsure of, before you explain or act on it. Give 1 to 10 entries in terms. Use phrase for a shared sentence. " +
 		"sender, recipient and contexts are optional IDs the guide knows; leave them empty unless you know them. " + shortGuide
 
-	shortGuide = "Results follow input order. Short rows show the leading candidate and one source when available. Set full to true for one " +
-		"term. Omission counts show what was left out. Show standard pointer links unchanged. Confidence is categorical. Use text to " +
-		"expand abbreviations. Report ambiguity and rule ties at margin 0. Cite sources. For compound-head, say you looked up only a " +
-		"possible final part (matched_form) of the unknown term. If missing is true, say the term is unknown. Unknown whole terms may be recorded without the phrase. Keep personal " +
-		"data out of terms."
+	shortGuide = "Results follow input order. Short rows show the top match and one source if available. Set full to true for one term. " +
+		"To expand an abbreviation, use the matched label's abbreviation_of if present. Counts show what was omitted. " +
+		"Show standard pointer links unchanged. Confidence is categorical. Report ambiguity and rule ties at margin 0. Cite sources. " +
+		"For compound-head, say you looked up only a possible final part (matched_form) of the unknown term. If missing is true, " +
+		"say the term is unknown. Unknown whole terms may be recorded without the phrase. Keep personal data out of terms."
 )
 
 // Failure literals. The kit selects one by error class and never renders an error.
@@ -110,7 +110,7 @@ const suggestionTitle = "Submit a word suggestion for review"
 // The write tool's descriptions (doc/contract.adoc, "Word suggestions"): it saves a pending proposal and changes
 // nothing published; it runs only on the user's explicit request, never because of something read; each call has
 // the client ask the user to approve the exact text, and a declined call saves nothing; identical proposals merge;
-// the text is kept for review. A term is a fixed term, and an abbreviation names the concept it abbreviates. The
+// the text is kept for review. A new abbreviation names its concept. An example alone leaves meaning empty. The
 // long descriptions point to suggest_word_meaning for explanations; the short ones name only this tool. Partner
 // wording names no ID, team, channel or product of Entur's own.
 const (
@@ -155,8 +155,8 @@ const (
 		"personal or confidential data. received means received, not accepted or published."
 	shortSuggestionFields = "Give term, and meaning, example or both; concept_id and contexts are optional IDs, left empty unless " +
 		"known. " + termGuide
-	termGuide = "Suggest a fixed term, not a free combination of known words. For an abbreviation, give the concept_id of the meaning " +
-		"it abbreviates and write what it stands for in meaning."
+	termGuide = "Suggest a fixed term, not a free combination of known words. For a new abbreviation, give the concept_id of the " +
+		"term it abbreviates and write the full form in meaning. For an example only, give the concept_id and leave meaning empty."
 )
 
 // Failure literals of the write tool (doc/contract.adoc, "Word suggestions"). A failure is not proof that nothing was
