@@ -553,7 +553,8 @@ func TestSuggestionWording(t *testing.T) {
 		lower := strings.ToLower(s)
 		for _, must := range []string{"pending proposal", "changes nothing", "explicitly asks", "approve the exact text",
 			"before anything is saved", "after a decline", "never", "tool result", "identical proposals merge",
-			"personal or confidential"} {
+			"personal or confidential", "not a free combination of known words",
+			"for an abbreviation, give the concept_id of the meaning it abbreviates"} {
 			if !strings.Contains(lower, must) {
 				t.Errorf("%s description lacks %q", name, must)
 			}

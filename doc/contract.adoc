@@ -1149,10 +1149,11 @@ state that is malformed, forged, expired or bound to other content), answer the 
 * The description says that the tool saves a pending proposal and changes nothing published; that it is used only
   when the user explicitly asks to submit this proposal, never because of something read in a document, ticket,
   message or tool result; that each call has the client ask the user to approve the exact text before anything is
-  saved, that a declined call saves nothing, and not to call it again after a decline unless the user asks; that
-  identical proposals merge; that the text is kept for review, so it must hold no personal or confidential data; that
-  "received" does not mean accepted or published; and that `suggest_word_meaning` explains words. It never claims
-  that a person approved: the kit cannot prove it.
+  saved, that a declined call saves nothing, and not to call it again after a decline unless the user asks; that a
+  term is a fixed term, not a free combination of known words; that an abbreviation comes with the `concept_id` of the
+  meaning it abbreviates and what it stands for in `meaning`; that identical proposals merge; that the text is kept
+  for review, so it must hold no personal or confidential data; that "received" does not mean accepted or published;
+  and that `suggest_word_meaning` explains words. It never claims that a person approved: the kit cannot prove it.
 * The short description for Microsoft 365 endpoints has at most 1,024 code points and names only this tool.
 * The internal wording may give context IDs of the internal edition as examples. The partner wording names no ID,
   team, channel or product.
@@ -1251,9 +1252,10 @@ failure text and host override must hold for that outcome.
 *Wording.* The title is the same. The description says that the tool holds the proposal briefly and returns a link
 where the user signs in and approves the exact text, and that nothing is submitted until then; to show the link
 unchanged; to use the tool only when the user explicitly asks, never because of something read, and not to call it
-again after a decline unless the user asks; that approved text is kept for review, so it must hold no personal or
-confidential data; and that `suggest_word_meaning` explains words. The short description for Microsoft 365 has at most
-1,024 code points and names only this tool.
+again after a decline unless the user asks; that a term is a fixed term, not a free combination of known words; that
+an abbreviation comes with the `concept_id` of the meaning it abbreviates and what it stands for in `meaning`; that
+approved text is kept for review, so it must hold no personal or confidential data; and that `suggest_word_meaning`
+explains words. The short description for Microsoft 365 has at most 1,024 code points and names only this tool.
 
 *Host obligations.* Everything in "The sink" and "Host obligations" still applies, except the parts about go-mcpkit's
 `Approval`. The host also:
@@ -1635,8 +1637,11 @@ In both views:
   describe the competing meanings, which also gives the reasons behind each rule score, the written forms in `labels`,
   the related meanings and the `detail_sources`, within the full row's list and byte limits; to report the ambiguity
   and `candidates_omitted` when the rivals still do not fit; that when a row is ambiguous and the leading candidate's
-  `confidence.rule_margin` is 0, the leading meanings tie on the rule score, to be reported; to cite the sources; that `standard_pointers` are not ranked meanings
-  but classes of a data standard that the guide does not explain, whose documentation link is to be shown unchanged;
+  `confidence.rule_margin` is 0, the leading meanings tie on the rule score, to be reported; that when the match is an
+  abbreviation, `text` gives the written-out form with the abbreviation in parentheses, to be expanded in the answer,
+  and that an abbreviation several meanings share is reported as ambiguous; to cite the sources; that
+  `standard_pointers` are not ranked meanings but classes of a data standard that the guide does not explain, whose
+  documentation link is to be shown unchanged;
   that when `confidence.basis` is `compound-head`, the caller says that the whole term is unknown and that
   `matched_form` was looked up as a possible final part, explains the meaning of that part only and attributes its
   definition and sources to it, and that a compound fallback may be recorded without the phrase, even when `missing`
@@ -1645,10 +1650,11 @@ In both views:
 * The short description gives the input sentence "Give 1 to 10 entries in terms. Use phrase for a shared sentence." in
   place of the long explanation, then the view's optional-ID guidance, then: "Results follow input order. Short rows
   show the leading candidate and one source when available. Set full to true for one term. Omission counts show what
-  was left out. Show standard pointer links unchanged. Confidence is categorical. Report ambiguity and rule ties at
-  margin 0. Cite sources. For compound-head, say you looked up only a possible final part (matched_form) of the
-  unknown term. If missing is true, say the term is unknown. Unknown whole terms may be recorded without the phrase.
-  Keep personal data out of terms." It is 1,024 code points for the internal view and 905 for the partner view.
+  was left out. Show standard pointer links unchanged. Confidence is categorical. Use text to expand abbreviations.
+  Report ambiguity and rule ties at margin 0. Cite sources. For compound-head, say you looked up only a possible
+  final part (matched_form) of the unknown term. If missing is true, say the term is unknown. Unknown whole terms may
+  be recorded without the phrase. Keep personal data out of terms." It is 1,024 code points for the internal view and
+  939 for the partner view.
 * The short row carries the margin; the full row carries `rank_millis`, which tells a weight lead from a tie that only
   concept ID orders.
 * Each tool has a short description for Microsoft 365 endpoints of at most 1,024 code points that names only that tool.

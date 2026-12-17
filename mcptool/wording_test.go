@@ -130,6 +130,15 @@ func TestWording(t *testing.T) {
 			t.Errorf("%s does not explain a compound-head answer", name)
 		}
 	}
+	// An abbreviation: every description says that text spells it out.
+	for name, text := range map[string]string{"internal description": internalDescription, "partner description": partnerDescription,
+		"internal short": internalShort, "partner short": partnerShort} {
+		if !strings.Contains(text, "Use text to expand abbreviations.") &&
+			!strings.Contains(text, "When the match is an abbreviation, text gives the written-out form with the abbreviation in "+
+				"parentheses; expand it in your answer, and if several meanings share the abbreviation, report the ambiguity.") {
+			t.Errorf("%s does not say how to expand an abbreviation", name)
+		}
+	}
 	if !strings.Contains(field(reflect.TypeFor[confidence](), "Basis"), "compound-head") {
 		t.Error("confidence.basis does not name compound-head")
 	}
