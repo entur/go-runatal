@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/entur/go-runatal/compare/v0.7.1...v0.8.0) (2026-12-16)
+
+
+### Features
+
+* **catalog:** derive approved concept IDs from the term ([#41](https://github.com/entur/go-runatal/issues/41)) ([62b1844](https://github.com/entur/go-runatal/commit/62b1844fc35bc42f8e082a9011bdc18fae8e31c5))
+
 ## [0.7.1](https://github.com/entur/go-runatal/compare/v0.7.0...v0.7.1) (2026-12-16)
 
 
