@@ -25,6 +25,11 @@ func storeFor(t *testing.T, client *firestore.Client, edition runatal.Edition, l
 
 func proposal(t *testing.T, edition runatal.Edition, term string, contexts ...string) runatal.Suggestion {
 	t.Helper()
+	return prepared(t, edition, runatal.SuggestionInput{Term: term, Meaning: "A shade", Contexts: contexts})
+}
+
+func prepared(t *testing.T, edition runatal.Edition, in runatal.SuggestionInput) runatal.Suggestion {
+	t.Helper()
 	view := runatal.InternalView
 	if edition == runatal.EditionPartner {
 		view = runatal.PartnerView
@@ -41,7 +46,6 @@ func proposal(t *testing.T, edition runatal.Edition, term string, contexts ...st
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := runatal.SuggestionInput{Term: term, Meaning: "A shade", Contexts: contexts}
 	rec, err := e.PrepareSuggestion(in, time.Now().Truncate(time.Microsecond))
 	if err != nil {
 		t.Fatal(err)

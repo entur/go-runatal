@@ -559,6 +559,17 @@ func TestSuggestionWording(t *testing.T) {
 			}
 		}
 	}
+	for name, s := range map[string]string{"internal": internalSuggestionDescription, "partner": partnerSuggestionDescription,
+		"internal short": internalSuggestionShort, "partner short": partnerSuggestionShort,
+		"internal staging": internalStagingDescription, "partner staging": partnerStagingDescription,
+		"internal staging short": internalStagingShort, "partner staging short": partnerStagingShort} {
+		for _, must := range []string{"not a free combination of known words", "For a new abbreviation, give the concept_id",
+			"write the full form in meaning", "For an example only, give the concept_id and leave meaning empty"} {
+			if !strings.Contains(s, must) {
+				t.Errorf("%s description lacks %q", name, must)
+			}
+		}
+	}
 
 	partner := map[string]string{"title": suggestionTitle, "description": partnerSuggestionDescription,
 		"short description": partnerSuggestionShort, "fallback": partnerSuggestionFallback,

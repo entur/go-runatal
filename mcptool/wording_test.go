@@ -95,11 +95,12 @@ func TestWording(t *testing.T) {
 		"fallback": partnerFallback, "unavailable": unavailableText, "invalid input": invalidInputText,
 		"input schema": schemaText(t, jsonschema.For[input]), "output schema": schemaText(t, jsonschema.For[answer])},
 		internalFixtureIDs(t, false))
-	// Both views and both lengths tell the caller how to give terms and how to ask for the full record.
+	// Both views and both lengths explain how to request the full record and find an abbreviation's full form.
 	for name, text := range map[string]string{"internal description": internalDescription, "internal short": internalShort,
 		"partner description": partnerDescription, "partner short": partnerShort} {
-		for _, want := range []string{"1 to 10", "terms", "phrase", "full"} {
-			if !strings.Contains(text, want) {
+		lower := strings.ToLower(text)
+		for _, want := range []string{"1 to 10", "terms", "phrase", "set full to true", "use the matched label's abbreviation_of if present"} {
+			if !strings.Contains(lower, want) {
 				t.Errorf("%s lacks %q", name, want)
 			}
 		}

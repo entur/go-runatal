@@ -19,12 +19,14 @@ import (
 )
 
 // Choice supplies evidence and visibility for every approval, a scheme only
-// for a new concept and a label ID only for an example.
+// for a new concept and a label ID only for an example. AbbreviationOf, the
+// written-out form of an abbreviation, applies only to an alternative label.
 type Choice struct {
-	SchemeID  string
-	SourceIDs SourceIDs
-	Disclose  bool
-	LabelID   string
+	SchemeID       string
+	SourceIDs      SourceIDs
+	Disclose       bool
+	LabelID        string
+	AbbreviationOf string
 }
 
 // Addition contains exactly one new concept, alternative label or example.
@@ -198,6 +200,10 @@ func addProposal(c *Catalog, rec runatal.Suggestion, choice Choice) (Addition, e
 	if word && (rec.Meaning == "" || choice.LabelID != "") {
 		return Addition{}, ErrStaleSuggestion
 	}
+	// An abbreviation joins the concept it abbreviates and never becomes a concept of its own.
+	if choice.AbbreviationOf != "" && (!word || rec.ConceptID == "" || !termText(choice.AbbreviationOf)) {
+		return Addition{}, ErrStaleSuggestion
+	}
 	if word && rec.ConceptID == "" {
 		if len(c.Concepts) == 0 || find(view.Schemes, choice.SchemeID) == nil {
 			return Addition{}, ErrStaleSuggestion
@@ -231,6 +237,9 @@ func addProposal(c *Catalog, rec runatal.Suggestion, choice Choice) (Addition, e
 		}
 		label := Label{ID: newID(rec.ConceptID+" "+rec.Term, labelIDs(c)), Kind: "alternative", Form: rec.Term,
 			Language: &language, Contexts: slices.Clone(rec.Contexts), Internal: internal, SourceIDs: sources}
+		if choice.AbbreviationOf != "" {
+			label.AbbreviationOf = new(choice.AbbreviationOf)
+		}
 		target.Labels = append(target.Labels, label)
 		return Addition{ConceptID: rec.ConceptID, Label: &label}, nil
 	}
@@ -271,6 +280,25 @@ func labelIDs(c *Catalog) map[string]bool {
 		}
 	}
 	return ids
+}
+
+// termText reports whether s is term text (A.1) as Load checks it: valid UTF-8
+// without control characters other than white space, at most 256 bytes and 128
+// runes before and after lookup key normalisation, and after it nonblank with
+// at most 16 tokens.
+func termText(s string) bool {
+	const maxBytes, maxRunes, maxTokens = 256, 128, 16
+	// White space is Unicode White_Space and U+001C to U+001F ("Normalisation").
+	space := func(r rune) bool { return unicode.IsSpace(r) || r >= '\x1c' && r <= '\x1f' }
+	fits := func(s string) bool { return len(s) <= maxBytes && utf8.RuneCountInString(s) <= maxRunes }
+	if !utf8.ValidString(s) || !fits(s) || strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) && !space(r) }) {
+		return false
+	}
+	key := strings.Join(strings.FieldsFunc(norm.NFC.String(cases.Fold().String(norm.NFC.String(s))), space), " ")
+	tokens := strings.FieldsFunc(key, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && r != '_' && r != ':'
+	})
+	return key != "" && fits(key) && len(tokens) <= maxTokens
 }
 
 // newID returns the first of base, base-2, base-3 and so on that is not taken.

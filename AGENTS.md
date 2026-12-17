@@ -31,5 +31,6 @@ Follow [entur/ai](https://github.com/entur/ai) ([CONVENTIONS.md](https://github.
 - Workflows: every `uses:` pinned to a full SHA with a `# vX.Y.Z` comment; `permissions: {}` at the top, job-level
   grants, `persist-credentials: false`, no caches, no secrets. Run `actionlint` and `zizmor` after changes.
 - Signed Conventional Commits; run the checks in CONTRIBUTING.md first.
+- Write PR descriptions in ASD-STE100 (Simplified Technical English). Keep the complete description under 4,000 UTF-8 bytes after JSON encoding. Include the footer in this count.
 
 `CLAUDE.md` is a symlink to this file; edit `AGENTS.md`.
