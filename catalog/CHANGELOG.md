@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/entur/go-runatal/compare/catalog/v0.3.0...catalog/v0.4.0) (2026-12-17)
+
+
+### Features
+
+* **catalog:** set abbreviationOf when approving an abbreviation ([#43](https://github.com/entur/go-runatal/issues/43)) ([c636038](https://github.com/entur/go-runatal/commit/c636038f6ddae71e3f874cb0e080eb4c6f09586f))
+
 ## [0.3.0](https://github.com/entur/go-runatal/compare/catalog/v0.2.0...catalog/v0.3.0) (2026-12-16)
 
 
