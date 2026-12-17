@@ -786,8 +786,15 @@ in ascending `__name__` order and can use index merging.
   `Reject` closes a pending row and clears its owners. Both check the stored row's expiry, recheck the canonical
   proposal and append an event.
 * `Resolve` returns a pending proposal, the curator's choice, the exact `Addition` and the current revision.
+  The `Choice` gives evidence (`SourceIDs`) and visibility (`Disclose`) for every addition, a scheme (`SchemeID`)
+  only for a new concept, a label ID (`LabelID`) only for an example and, optionally, the written-out form of an
+  abbreviation (`AbbreviationOf`) only for an alternative label.
   A term or sense creates a concept in the chosen scheme with the term as preferred label and the meaning as
-  definition in the record's language. With a concept ID it adds an alternative label with the proposed contexts.
+  definition in the record's language. With a concept ID it adds an alternative label with the proposed contexts,
+  and with `AbbreviationOf` as the label's `abbreviationOf` when the curator gives one. `AbbreviationOf` must be term
+  text (A.1). It is refused with `ErrStaleSuggestion` for a proposal without a concept ID and for an example: an
+  abbreviation joins the concept it abbreviates and never becomes a concept of its own. Like the rest of the label,
+  it is covered by the label's own evidence (A.3, A.7), so the partner projection needs no rule of its own.
   An example needs exactly one eligible label of the given concept with that exact form and the chosen label ID.
   Every addition requires distinct, existing evidence sources and defaults to `internal` unless the curator
   chooses `disclose`. All partner targets must exist in the current partner projection, even for internal edits.
@@ -808,7 +815,8 @@ in ascending `__name__` order and can use index merging.
    `blue-sky-example`.
 * The host confirms the action, canonical proposal, addition and revision. It calls `Approve(ctx, curator, plan)`
   with the `Resolution` returned by `Resolve` unchanged, because `Record.At` is compared exactly. `Approve`
-  rechecks the plan in `Write`, which enforces `catalog.Policy`. The transaction atomically publishes the
+  rechecks the plan in `Write`, which enforces `catalog.Policy`: it repeats the edit from the confirmed choice and
+  requires exactly the confirmed addition, `abbreviationOf` included. The transaction atomically publishes the
   edit, records approval, clears owners and expires the row. A retained approval
   succeeds without writing or advancing the revision. After TTL deletion, compare the entire concept at its ID
   or the entire label or example under its confirmed parent. A match proves publication of the exact addition

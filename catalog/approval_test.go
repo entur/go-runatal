@@ -11,6 +11,7 @@ import (
 
 	"cloud.google.com/go/firestore"
 	"github.com/entur/go-runatal"
+	"github.com/entur/go-runatal/refresh"
 )
 
 func TestAddProposal(t *testing.T) {
@@ -153,6 +154,83 @@ func TestExampleLabel(t *testing.T) {
 		len(labels[0].Examples) != 0 || !reflect.DeepEqual(labels[1].Examples[2], want) ||
 		len(project(c, true).Concepts[0].Labels[0].Examples) != 1 {
 		t.Fatalf("wrong example or visibility: %+v, %v", a, err)
+	}
+}
+
+// TestAbbreviation: an abbreviation joins the concept it abbreviates as an alternative label with abbreviationOf,
+// which the partner edition keeps under the label's own evidence. It is refused for a new concept, for an example
+// and outside the term-text limits (A.1), which Load applies to the published label too.
+func TestAbbreviation(t *testing.T) {
+	rec := runatal.Suggestion{Edition: runatal.EditionPartner, Kind: runatal.SuggestionTerm, ConceptID: "blue",
+		Term: "BL", Meaning: "Short for blue", Language: "nb"}
+	choice := Choice{SourceIDs: SourceIDs{"index"}, Disclose: true, AbbreviationOf: "blue"}
+	c := fixture()
+	a, err := addProposal(&c, rec, choice)
+	want := Label{ID: "blue-bl", Form: "BL", Language: new("nb"), Kind: "alternative", AbbreviationOf: new("blue"),
+		SourceIDs: SourceIDs{"index"}}
+	visible := project(c, true).Concepts[0].Labels
+	if err != nil || !reflect.DeepEqual(a, Addition{ConceptID: "blue", Label: &want}) || !a.present(&c) ||
+		!reflect.DeepEqual(visible[len(visible)-1], want) {
+		t.Fatalf("abbreviation: %+v, %v", a.Label, err)
+	}
+	if _, err := Render(c, 10, time.Unix(100, 0)); err != nil {
+		t.Fatal(err)
+	}
+
+	concept := rec
+	concept.ConceptID = ""
+	example := runatal.Suggestion{Edition: runatal.EditionPartner, Kind: runatal.SuggestionExample, ConceptID: "blue",
+		Term: "sky", Example: "Clear sky", Language: "nb"}
+	for _, tc := range []struct {
+		name   string
+		rec    runatal.Suggestion
+		choice Choice
+	}{
+		{"new concept", concept, Choice{SchemeID: "palette", SourceIDs: SourceIDs{"index"}}},
+		{"example", example, Choice{SourceIDs: SourceIDs{"index"}, LabelID: "sky"}},
+	} {
+		c := fixture()
+		if _, err := addProposal(&c, tc.rec, tc.choice); err != nil {
+			t.Fatalf("%s without abbreviationOf: %v", tc.name, err)
+		}
+		c = fixture()
+		tc.choice.AbbreviationOf = "blue"
+		if _, err := addProposal(&c, tc.rec, tc.choice); !errors.Is(err, ErrStaleSuggestion) || !reflect.DeepEqual(c, fixture()) {
+			t.Errorf("%s with abbreviationOf: %v", tc.name, err)
+		}
+	}
+
+	// At most 256 bytes, 128 runes and 16 tokens before and after normalisation.
+	for _, tc := range []struct {
+		name, text string
+		ok         bool
+	}{
+		{"256 bytes in 128 runes", strings.Repeat("ø", 128), true},
+		{"129 runes", strings.Repeat("a", 129), false},
+		{"258 bytes in 86 runes", strings.Repeat("€", 86), false},
+		{"16 tokens", strings.TrimSpace(strings.Repeat("a ", 16)), true},
+		{"17 tokens", strings.TrimSpace(strings.Repeat("a ", 17)), false},
+		{"white space", "a\tb\x1fc", true},
+		{"blank", " \t ", false},
+		{"control character", "a\x07b", false},
+		{"NUL", "a\x00b", false},
+		{"invalid UTF-8", "a\xffb", false},
+		{"128 runes after case folding", strings.Repeat("ß", 64), true}, // ß folds to ss
+		{"130 runes after case folding", strings.Repeat("ß", 65), false},
+		// The vector of "Stream-safe NFC": normalisation inserts U+034F, one rune over the limit with 95 × a.
+		{"128 runes with a joiner", "x" + strings.Repeat("\u0301", 31) + " " + strings.Repeat("a", 94), true},
+		{"129 runes with a joiner", "x" + strings.Repeat("\u0301", 31) + " " + strings.Repeat("a", 95), false},
+	} {
+		c := fixture()
+		choice.AbbreviationOf = tc.text
+		if _, err := addProposal(&c, rec, choice); (err == nil) != tc.ok || (err != nil && !errors.Is(err, ErrStaleSuggestion)) {
+			t.Errorf("%s: %v, want accepted %v", tc.name, err, tc.ok)
+		}
+		c = fixture()
+		c.Concepts[0].Labels[0].AbbreviationOf = new(tc.text)
+		if _, err := Render(c, 10, time.Unix(100, 0)); (err == nil) != tc.ok {
+			t.Errorf("%s: Render gives %v, want accepted %v", tc.name, err, tc.ok)
+		}
 	}
 }
 
@@ -305,5 +383,66 @@ func TestApproval(t *testing.T) {
 	after, err = client.GetAll(ctx, []*firestore.DocumentRef{meta.Ref, ref})
 	if err != nil || !after[0].UpdateTime.Equal(meta.UpdateTime) || after[1].Data()["status"] != pending {
 		t.Fatalf("retry changed the revision or decided the resubmission: %v", err)
+	}
+}
+
+// TestAbbreviationApproval: Approve rechecks the written-out form and publishes the abbreviation as a label of the
+// concept it abbreviates, which a lookup in the partner edition shows as an abbreviation.
+func TestAbbreviationApproval(t *testing.T) {
+	ctx := t.Context()
+	client := emulator(t)
+	s := storeFor(t, client, runatal.EditionPartner, SuggestionLimits{2, 10, 3, 3, 1, 1})
+	if _, err := Write(ctx, client, WriteOptions{}, func(_ context.Context, _ *firestore.Transaction, c *Catalog) error {
+		*c = fixture()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := prepared(t, s.edition, runatal.SuggestionInput{Term: "BL", Meaning: "Short for blue", ConceptID: "blue"})
+	if err := s.Save(ctx, Owner{"issuer", "one", "studio"}, rec); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.Resolve(ctx, rec.ID, Choice{SourceIDs: SourceIDs{"index"}, Disclose: true, AbbreviationOf: "blue"})
+	// A prepared record's contexts are [] when none.
+	want := Label{ID: "blue-bl", Form: "BL", Language: new("nb"), Kind: "alternative", AbbreviationOf: new("blue"),
+		Contexts: []string{}, SourceIDs: SourceIDs{"index"}}
+	if err != nil || !reflect.DeepEqual(plan.Addition, Addition{ConceptID: "blue", Label: &want}) {
+		t.Fatalf("resolve: %+v, %v", plan.Addition.Label, err)
+	}
+	curator := Owner{"issuer", "editor", "studio"}
+	changed := plan
+	changed.Choice.AbbreviationOf = "bleu"
+	if err := s.Approve(ctx, curator, changed); !errors.Is(err, ErrStaleSuggestion) {
+		t.Fatalf("changed choice: %v", err)
+	}
+	label := want
+	label.AbbreviationOf = new("bleu")
+	changed = plan
+	changed.Addition.Label = &label
+	if err := s.Approve(ctx, curator, changed); !errors.Is(err, ErrStaleSuggestion) {
+		t.Fatalf("changed addition: %v", err)
+	}
+	if err := s.Approve(ctx, curator, plan); err != nil {
+		t.Fatal(err)
+	}
+	d, err := Store{Client: client, Edition: runatal.EditionPartner}.Fetch(ctx, refresh.Current{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Body.Close()
+	e, err := runatal.Load(d.Body, d.Manifest, runatal.LoadOptions{View: runatal.PartnerView})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.Lookup(runatal.Query{Term: "BL"})
+	if err != nil || len(r.Candidates) != 1 {
+		t.Fatalf("lookup: %+v, %v", r, err)
+	}
+	// By hand: blue's only partner preferred label is "blue", and the matched label comes first.
+	got := r.Candidates[0]
+	first := runatal.Label{Matched: true, Form: "BL", Language: "nb", Status: "admitted", Type: runatal.LabelAbbreviation,
+		AbbreviationOf: "blue"}
+	if got.ConceptID != "blue" || got.Text != "Blue (BL)" || !reflect.DeepEqual(got.Labels[0], first) {
+		t.Fatalf("published abbreviation: %+v", got)
 	}
 }
