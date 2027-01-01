@@ -1,5 +1,5 @@
-github.com/entur/go-mcpkit v0.9.0 h1:P6Z3R6ev0Uj1mK6OQ0Qgh9GXZPP5L7Swqtn/hDZ9hH4=
-github.com/entur/go-mcpkit v0.9.0/go.mod h1:901hd+L99ptwgMGXPGIxmbXWuOT25tHgnAtdWzbtzqE=
+github.com/entur/go-mcpkit v0.11.1 h1:7HDLWymnAmhVw+6iIhoXKY7TuuDNzRcf83T4/h7C1fg=
+github.com/entur/go-mcpkit v0.11.1/go.mod h1:GeZEpIZeo31nzpKb9UYPJsJgWhu5sXxhXBLmlB7GhuE=
 github.com/golang-jwt/jwt/v5 v5.3.1 h1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=
 github.com/golang-jwt/jwt/v5 v5.3.1/go.mod h1:fxCRLWMO43lRc8nhHWY6LGqRcf+1gQWArsqaEUEa5bE=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
